@@ -1,6 +1,13 @@
 # Push an annotated tag like v2.0.1 to build telly for Mac, sign the update for Sparkle and publish
-# telly-mac.zip and appcast.xml as a GitHub Release. Installed copies find it through appcast.xml
-# at releases/latest (see Config/Info-Mac.plist).
+# telly-mac.zip and appcast.xml as a GitHub Release, both here and in the public
+# tellyteam/telly-apple-releases repo. Installed copies find it through appcast.xml at that public
+# repo's releases/latest (see Config/Info-Mac.plist), and the appcast's download points there too,
+# so this repo can be private. The release here is kept so copies from before the move (which read
+# this repo's appcast) still find the update while it's public.
+#
+# Publishing to the releases repo uses the "telly releases" GitHub App, so releases there are
+# credited to the app rather than to a person: the TELLY_RELEASE_CLIENT_ID variable and the
+# TELLY_RELEASE_APP_KEY secret.
 #
 # The tag's message is the release notes, as "- item" lines: never GitHub's generated notes.
 # "Run workflow" by hand builds and signs everything without publishing, as a check.
@@ -65,7 +72,7 @@ jobs:
           printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
           signature=$(Vendor/sparkle-bin/sign_update --ed-key-file "$RUNNER_TEMP/sparkle.key" telly-mac.zip)
           rm "$RUNNER_TEMP/sparkle.key"
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/telly-mac.zip"
+          url="https://github.com/tellyteam/telly-apple-releases/releases/download/v$VERSION/telly-mac.zip"
           sh scripts/make-appcast.sh "$VERSION" "$BUILD" "$url" "$signature" notes.md > appcast.xml
           cat appcast.xml
       - name: Publish
@@ -73,6 +80,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" telly-mac.zip appcast.xml --title "telly for Mac $VERSION" --notes-file notes.md
+      - name: Token for the public releases repo
+        if: github.ref_type == 'tag'
+        id: releases-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.TELLY_RELEASE_CLIENT_ID }}
+          private-key: ${{ secrets.TELLY_RELEASE_APP_KEY }}
+          repositories: telly-apple-releases
+          permission-contents: write
+      - name: Publish to the public releases repo
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ steps.releases-token.outputs.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" telly-mac.zip appcast.xml --repo tellyteam/telly-apple-releases \
+            --target main --title "telly for Mac $VERSION" --notes-file notes.md
       - name: Keep the dry run's files
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

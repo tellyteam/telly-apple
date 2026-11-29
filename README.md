@@ -42,7 +42,7 @@ everything else is the same.
 
 ## Install on your Mac
 
-Download `telly-mac.zip` from the [latest release](https://github.com/tellyteam/telly-apple/releases/latest)
+Download `telly-mac.zip` from the [latest release](https://github.com/tellyteam/telly-apple-releases/releases/latest)
 (macOS 14 or later), unzip it and drag **telly** to Applications. telly isn't signed by Apple, so
 the first time, **right-click telly → Open → Open**.
 
