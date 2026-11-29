@@ -76,7 +76,7 @@ struct QRScannerView: View {
                                 access = AVCaptureDevice.authorizationStatus(for: .video)
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .primaryButton()
                     }
                     .padding(32)
                     .frame(maxWidth: 480)

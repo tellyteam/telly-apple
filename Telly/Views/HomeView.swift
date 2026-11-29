@@ -146,7 +146,7 @@ private struct Hero: View {
                 if let p { ProgressBar(fraction: p.fraction).frame(width: 240) }
                 HStack(spacing: 10) {
                     Button { app.resume(entry) } label: { Label(p.map { Playback.resumePosition($0) > 0 } == true ? "Resume" : "Play", systemImage: "play.fill") }
-                        .buttonStyle(.borderedProminent)
+                        .primaryButton()
                     // The series' page, to download the next episodes; a film's, to download it.
                     if let label = entry.pageLabel { Button(label) { open(entry) }.buttonStyle(.bordered) }
                 }

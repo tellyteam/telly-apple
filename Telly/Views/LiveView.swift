@@ -9,6 +9,8 @@ struct LiveView: View {
      * instead. (Not on iPad: switching while it turns upsets the sidebar's layout.)
      */
     @State private var narrow = false
+    /** The page's width, so the categories take a share of it rather than a fixed 300. */
+    @State private var width: CGFloat = 1000
     @State private var group: String?
     @State private var filter = ""
     /** What the filter matched, worked out off the main thread; nil while there's no filter. */
@@ -33,12 +35,13 @@ struct LiveView: View {
                         .listRowBackground(Color.clear)
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
                 .filterField($filter, prompt: "Filter channels")
             }
         }
         .navigationTitle(group == Self.favourites ? "Favourites" : group == Self.all ? "All channels" : group ?? "Live TV")
         .inlineTitle()
-        .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { narrow = $0 && Device.phone }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0; narrow = $0 < 720 && Device.phone }
         .toolbar { if compact || narrow, !groups.isEmpty { ToolbarItem(placement: .primaryAction) { groupMenu(groups) } } }
         // All, so the filter searches every channel from the start.
         .onAppear { if group == nil { group = Self.all } }
@@ -75,16 +78,28 @@ struct LiveView: View {
             List(selection: $group) {
                 // Always first, even when empty (PLAYBACK.md, Lists).
                 Label("Favourites", systemImage: "star.fill").tag(Self.favourites)
+                    .listRowBackground(rowBackground(Self.favourites))
                 if !groups.isEmpty {
                     HStack { Text("All channels"); Spacer(); Text("\(app.liveCatalogue?.all.count ?? 0)").foregroundStyle(Theme.faint).font(.caption) }
                         .tag(Self.all)
+                        .listRowBackground(rowBackground(Self.all))
                 }
                 ForEach(groups) { g in
-                    HStack { Text(g.name).lineLimit(1); Spacer(); Text("\(g.items.count)").foregroundStyle(Theme.faint).font(.caption) }.tag(g.name)
+                    HStack { Text(g.name).lineLimit(1); Spacer(); Text("\(g.items.count)").foregroundStyle(Theme.faint).font(.caption) }
+                        .tag(g.name)
+                        .listRowBackground(rowBackground(g.name))
                 }
             }
             .listStyle(.plain)
-            .frame(width: 300)
+            // On the page's slate like the channels, not the system's black.
+            .scrollContentBackground(.hidden)
+            // A share of the page, so the channels keep room for their names beside the sidebar.
+            .frame(width: min(300, max(200, width * 0.32)))
+    }
+
+    /** The chosen category in the accent's soft fill, the rest clear on the slate. */
+    private func rowBackground(_ tag: String) -> some View {
+        (group == tag ? Theme.accent.opacity(0.16) : Color.clear).clipShape(RoundedRectangle(cornerRadius: 8)).padding(.horizontal, 6)
     }
 
     private static let favourites = "\u{1}favourites"

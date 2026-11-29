@@ -88,7 +88,7 @@ struct PlusReminder: View {
                 Text("Pick up where you left off on all your devices").font(.headline)
                 Text(Downloads.available ? "With telly Plus: Sync, and Downloads to watch without a connection." : "With telly Plus: Sync across your devices.")
                     .font(.subheadline).foregroundStyle(Theme.muted)
-                Button(Plus.shared.buyTitle) { Plus.shared.offered = .general }.buttonStyle(.borderedProminent)
+                Button(Plus.shared.buyTitle) { Plus.shared.offered = .general }.primaryButton()
             }
             Spacer(minLength: 0)
             Button { Plus.shared.closeReminder() } label: { Image(systemName: "xmark") }

@@ -30,7 +30,7 @@ struct FilmDetailView: View {
                             HStack { ProgressBar(fraction: p.fraction).frame(width: 200); Text("\(p.minutesLeft) min left").font(.caption).foregroundStyle(Theme.muted) }
                         }
                         ActionButtons {
-                            Button { app.playFilm(film) } label: { Label(resumable ? "Resume" : "Play", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+                            Button { app.playFilm(film) } label: { Label(resumable ? "Resume" : "Play", systemImage: "play.fill") }.primaryButton()
                         } rest: {
                             if resumable { Button("Play from the start") { app.playFilm(film, fromStart: true) }.buttonStyle(.bordered) }
                             let fav = app.isFavourite(.film, film.id)
@@ -93,7 +93,7 @@ struct SeriesDetailView: View {
                             Button { app.playEpisode(series, data!.seasons[s].episodes, i) } label: {
                                 Label("\(started ? "Resume" : "Play") \(data!.seasons[s].name.replacingOccurrences(of: "Season ", with: "S")):E\(i + 1)", systemImage: "play.fill")
                             }
-                            .buttonStyle(.borderedProminent)
+                            .primaryButton()
                         }
                     } rest: {
                         let fav = app.isFavourite(.series, series.id)
@@ -152,7 +152,7 @@ struct SeriesDetailView: View {
         // Part-way through this season: from the episode you're on, skipping any finished.
         if !rest.isEmpty {
             Button { download(rest) } label: { Label("Download the rest", systemImage: "arrow.down.circle").lineLimit(1) }
-                .buttonStyle(.borderedProminent)
+                .primaryButton()
         }
         Button { download(data.seasons[season].episodes) } label: { Label("Download season", systemImage: "arrow.down.circle").lineLimit(1) }
             .buttonStyle(.bordered)

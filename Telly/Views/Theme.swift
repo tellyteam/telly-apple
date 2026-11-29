@@ -2,12 +2,20 @@ import SwiftUI
 
 enum Theme {
     static let accent = Color(red: 0x4F / 255, green: 0xC3 / 255, blue: 0xF7 / 255)
-    static let background = Color(red: 0x0E / 255, green: 0x11 / 255, blue: 0x16 / 255)
+    /** Text on the accent: white on this blue is only 2:1, this dark ink is 8:1 (as on the TVs). */
+    static let accentInk = Color(red: 0x06 / 255, green: 0x23 / 255, blue: 0x30 / 255)
+    /** The same slate as the TV apps (telly-android's Theme.kt, telly-lg's app.css). */
+    static let background = Color(red: 0x15 / 255, green: 0x1A / 255, blue: 0x22 / 255)
     static let surface = Color.white.opacity(0.06)
-    static let muted = Color.white.opacity(0.62)
-    /** 55%: at 40% small text fell short of the 4.5:1 contrast it needs on the background. */
-    static let faint = Color.white.opacity(0.55)
+    static let muted = Color(red: 0x98 / 255, green: 0xA4 / 255, blue: 0xB4 / 255)
+    /** 4.5:1 or more on the background and on cards, as small text needs; the TV apps' value. */
+    static let faint = Color(red: 0x8A / 255, green: 0x96 / 255, blue: 0xA8 / 255)
     static let cardRadius: CGFloat = 12
+}
+
+extension View {
+    /** A page's main action: a filled accent button with dark ink, never white on the light blue. */
+    func primaryButton() -> some View { buttonStyle(.borderedProminent).foregroundStyle(Theme.accentInk) }
 }
 
 /** Artwork from the provider, respecting its "allow plain HTTP" setting. Falls back to a titled tile. */

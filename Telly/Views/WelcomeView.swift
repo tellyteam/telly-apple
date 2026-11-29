@@ -55,7 +55,7 @@ private struct WelcomeView: View {
             }
             .padding(.vertical, 6)
             VStack(alignment: .leading, spacing: 10) {
-                Button("Set up telly", action: onSetUp).buttonStyle(.borderedProminent)
+                Button("Set up telly", action: onSetUp).primaryButton()
                 #if os(iOS)
                 Button("Scan a telly code") { scanning = true }.buttonStyle(.bordered)
                 Button("Enter a link code") { typing.toggle() }.buttonStyle(.borderless)
@@ -68,7 +68,7 @@ private struct WelcomeView: View {
                     TextField("Link code", text: $code, prompt: Text("ABCD-EFGH-JKMN-PQRS"))
                         .textFieldStyle(.roundedBorder)
                         .plainEntry(capitals: true).font(.body.monospaced())
-                    Button(linking ? "Joining…" : "Join") { link() }.buttonStyle(.borderedProminent)
+                    Button(linking ? "Joining…" : "Join") { link() }.primaryButton()
                         .disabled(linking || code.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 Text("The link code is in Settings → telly Plus on one of your other devices.")
@@ -138,7 +138,7 @@ struct JoinView: View {
             HStack(spacing: 16) {
                 // The way on once telly Plus was turned down for the code that came in.
                 if declinedPlus {
-                    Button("Set up without syncing", action: onSetUp).buttonStyle(.borderedProminent)
+                    Button("Set up without syncing", action: onSetUp).primaryButton()
                 } else {
                     Button("Set up without syncing", action: onSetUp).buttonStyle(.bordered)
                 }
@@ -204,7 +204,7 @@ struct JoinView: View {
                 TextField("Code", text: $code, prompt: Text("ABCD-EFGH-JKMN-PQRS"))
                     .textFieldStyle(.roundedBorder)
                     .plainEntry(capitals: true).font(.body.monospaced())
-                Button("Link") { link(code) }.buttonStyle(.borderedProminent)
+                Button("Link") { link(code) }.primaryButton()
                     .disabled(linking || code.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

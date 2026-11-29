@@ -61,7 +61,7 @@ struct SetupView: View {
                 if let error { Text(error).foregroundStyle(.orange).font(.callout) }
                 HStack {
                     Button(connecting ? "Connecting…" : "Connect") { Task { await connect() } }
-                        .buttonStyle(.borderedProminent).disabled(connecting || !complete)
+                        .primaryButton().disabled(connecting || !complete)
                     if inSheet { Button("Cancel") { dismiss() }.buttonStyle(.bordered) }
                     if let onBack { Button("Back", action: onBack).buttonStyle(.bordered) }
                 }

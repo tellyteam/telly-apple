@@ -51,7 +51,7 @@ struct PlayerView: View {
                 VStack(spacing: 14) {
                     Text(error).multilineTextAlignment(.center).frame(maxWidth: 440)
                     HStack {
-                        Button("Try again") { start(at: player.position) }.buttonStyle(.borderedProminent)
+                        Button("Try again") { start(at: player.position) }.primaryButton()
                         Button("Close") { close() }.buttonStyle(.bordered)
                     }
                 }
