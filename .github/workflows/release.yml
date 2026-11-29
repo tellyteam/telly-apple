@@ -14,7 +14,8 @@
 #
 # Releases include telly's paid extras (downloads) from the private telly-apple-plus repo, cloned
 # with a read-only deploy key: the PLUS_DEPLOY_KEY secret. Without it the job stops, rather than
-# publish the app without them.
+# publish the app without them. They come from the private repo's main, unless the file .plus-ref
+# names a commit: a release made from an older version needs the extras as they were then.
 #
 # Actions are pinned to exact commits: this job holds the update signing key.
 name: Release
@@ -42,7 +43,12 @@ jobs:
           key="$RUNNER_TEMP/plus_key"
           (umask 077; printf '%s\n' "$PLUS_DEPLOY_KEY" > "$key")
           GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
-            git clone --quiet --depth 1 git@github.com:tellyteam/telly-apple-plus.git "$RUNNER_TEMP/plus"
+            git clone --quiet --filter=blob:none --no-checkout git@github.com:tellyteam/telly-apple-plus.git "$RUNNER_TEMP/plus"
+          ref=main
+          [ -f .plus-ref ] && ref=$(tr -d '[:space:]' < .plus-ref)
+          echo "Paid extras at $ref"
+          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git -C "$RUNNER_TEMP/plus" checkout --quiet "$ref"
           rm "$key"
           sh scripts/plus.sh "$RUNNER_TEMP/plus"
       - name: Version from the tag (2.0.1 is build 20001)
