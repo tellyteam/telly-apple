@@ -1,6 +1,22 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "timezone": "Europe/London",
+  "schedule": ["before 6am on monday"],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "vulnerabilityAlerts": {
+    "description": "Security fixes skip the weekly schedule and the 3-day wait",
+    "labels": ["security"],
+    "schedule": ["at any time"],
+    "minimumReleaseAge": null
+  },
+  "osvVulnerabilityAlerts": true,
+  "lockFileMaintenance": {
+    "description": "Weekly lock-file refresh, which also picks up fixes in packages we don't list ourselves",
+    "enabled": true,
+    "automerge": true
+  },
   "packageRules": [
     {
       "description": "Major updates wait for a tick on the Dependency Dashboard issue, rather than opening a PR each",
@@ -8,10 +24,22 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "The GitHub Actions' minor and patch updates in one PR",
+      "description": "The GitHub Actions' minor and patch updates in one PR, merged by Renovate once CI passes",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "groupName": "GitHub Actions"
+      "groupName": "GitHub Actions",
+      "automerge": true
+    },
+    {
+      "description": "Patch releases merge themselves once CI passes",
+      "matchUpdateTypes": ["patch", "digest"],
+      "automerge": true
+    },
+    {
+      "description": "Dev-only tooling's minor and patch releases merge themselves once CI passes",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
     }
   ]
 }
