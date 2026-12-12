@@ -35,6 +35,8 @@ final class PlayerController {
     private(set) var audioTrack: String?
     /** nil: subtitles off (the default). */
     private(set) var subtitleTrack: String?
+    /** A live channel that stopped is being opened again (StallRules). */
+    private(set) var reconnecting = false
     var fill = false { didSet { applyFill() } }
 
     /** The view the video draws into; hosted by PlayerView. */
@@ -50,6 +52,17 @@ final class PlayerController {
     @ObservationIgnored private var appleExpectsVideo = true
     @ObservationIgnored private var subtitlesSettled = false
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    /**
+     * Stalls (StallRules): whether this is live TV, reconnections in a row, whether this stream has
+     * played since it was (re)started, when it last moved on, since when it has moved on steadily,
+     * and how far it had got at the last tick.
+     */
+    @ObservationIgnored private var live = false
+    @ObservationIgnored private var reconnects = 0
+    @ObservationIgnored private var playedThisStream = false
+    @ObservationIgnored private var movedAt = Date()
+    @ObservationIgnored private var steadySince: Date?
+    @ObservationIgnored private var progressMark: Double = 0
 
     init() {
         av.appliesMediaSelectionCriteriaAutomatically = false
@@ -64,11 +77,11 @@ final class PlayerController {
         }
     }
 
-    /** Plays [urlString], starting at [startAt] ms. */
-    func load(_ urlString: String, startAt: Double, allowCleartext: Bool) {
+    /** Plays [urlString], starting at [startAt] ms. [live]: a live channel, reconnected if it stops. */
+    func load(_ urlString: String, startAt: Double, allowCleartext: Bool, live: Bool) {
         stopEngines()
-        (position, duration, ended, error, buffering, playing) = (0, 0, false, nil, true, false)
-        (audioTracks, subtitleTracks, audioTrack, subtitleTrack, subtitlesSettled) = ([], [], nil, nil, false)
+        resetState()
+        (self.live, reconnects, reconnecting) = (live, 0, false)
         guard let u = URL(string: urlString) else { error = "This stream's address isn't valid."; return }
         if u.scheme == "http" && !allowCleartext {
             error = "This stream uses plain HTTP, which is turned off. Allow it in Settings → Your provider."
@@ -83,9 +96,19 @@ final class PlayerController {
         if ["m3u8", "mp4", "m4v", "mov", "mp3", "aac", "m4a"].contains(ext) { startApple() } else { startVLC() }
     }
 
+    private func resetState() {
+        (position, duration, ended, error, buffering, playing) = (0, 0, false, nil, true, false)
+        (audioTracks, subtitleTracks, audioTrack, subtitleTrack, subtitlesSettled) = ([], [], nil, nil, false)
+    }
+
+    private func restartStallClock() {
+        (playedThisStream, movedAt, steadySince, progressMark) = (false, Date(), nil, 0)
+    }
+
     private func startApple() {
         guard let url else { return }
         engine = .apple
+        restartStallClock()
         appleStartedAt = Date()
         appleExpectsVideo = !["mp3", "aac", "m4a"].contains(url.pathExtension.lowercased())
         log("engine: Apple")
@@ -103,6 +126,7 @@ final class PlayerController {
         guard let url else { return }
         engine = .vlc
         vlcPlayed = false
+        restartStallClock()
         log("engine: VLC")
         let player = VLCMediaPlayer()
         player.drawable = view.vlcSurface
@@ -204,6 +228,68 @@ final class PlayerController {
 
     private func tick() {
         if engine == .apple { tickApple() } else { tickVLC() }
+        watchStall()
+    }
+
+    /**
+     * A live channel that had been playing and stops moving on for a while, or that its player says
+     * has ended, is opened again (StallRules); past the last try, it says so, with Try again.
+     */
+    private func watchStall() {
+        let (mark, meantToPlay, streamEnded) = engine == .apple ? appleProgress() : vlcProgress()
+        let now = Date()
+        let moved = mark != progressMark
+        progressMark = mark
+        if moved && meantToPlay {
+            playedThisStream = true
+            reconnecting = false
+            if steadySince == nil { steadySince = now }
+            if let steadySince, now.timeIntervalSince(steadySince) * 1000 >= StallRules.steadyMs { reconnects = 0 }
+        } else {
+            steadySince = nil
+        }
+        // Paused, by the viewer or by iOS for a call, isn't a stall.
+        if moved || (!meantToPlay && !streamEnded) { movedAt = now }
+        guard error == nil else { return }
+        switch StallRules.action(live: live, played: playedThisStream, stalledMs: now.timeIntervalSince(movedAt) * 1000,
+                                 ended: streamEnded, reconnects: reconnects) {
+        case .wait: break
+        case .reconnect: reconnect(ended: streamEnded)
+        case .giveUp:
+            log("live stream \(streamEnded ? "ended" : "stalled") after \(reconnects) reconnections; giving up")
+            stopEngines()
+            (buffering, playing, reconnecting) = (false, false, false)
+            error = "This channel keeps stopping. Your connection or your provider may be slow right now: try again in a moment."
+        }
+    }
+
+    /** How far Apple's player has got, whether it's trying to play (not paused), and whether the stream ended. */
+    private func appleProgress() -> (Double, Bool, Bool) {
+        guard av.currentItem != nil else { return (progressMark, false, false) }
+        return (position, av.timeControlStatus != .paused, ended)
+    }
+
+    /**
+     * The same for VLC. Its clock alone isn't trusted to move on for every live stream, so frames and
+     * sound decoded count too. It reports a stream the provider closes as ended, or as stopped.
+     */
+    private func vlcProgress() -> (Double, Bool, Bool) {
+        guard let vlc else { return (progressMark, false, false) }
+        let decoded = vlc.media.map { Double($0.statistics.decodedVideo) + Double($0.statistics.decodedAudio) } ?? 0
+        let meantToPlay = ![.paused, .stopped, .ended, .error].contains(vlc.state)
+        return (position + decoded, meantToPlay, vlc.state == .ended || (vlc.state == .stopped && vlcPlayed))
+    }
+
+    /** The same channel again, on the same player, counting reconnections in a row. */
+    private func reconnect(ended: Bool) {
+        reconnects += 1
+        log("live stream \(ended ? "ended" : "stalled"); reconnecting (\(reconnects) of \(StallRules.maxReconnects))")
+        let onVLC = engine == .vlc
+        stopEngines()
+        resetState()
+        reconnecting = true
+        startMs = 0
+        if onVLC { startVLC() } else { startApple() }
     }
 
     private func tickApple() {

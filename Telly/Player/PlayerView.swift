@@ -46,7 +46,15 @@ struct PlayerView: View {
                 .onTapGesture(count: 2) { toggleFullScreen() }
                 #endif
                 .onTapGesture { toggleControls() }
-            if player.buffering && player.error == nil { ProgressView().controlSize(.large).tint(.white) }
+            if player.buffering && player.error == nil {
+                ProgressView().controlSize(.large).tint(.white)
+                if player.reconnecting {
+                    Text("Reconnecting to \(item.name)…").font(.callout).lineLimit(1)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .padding(.horizontal, 24).offset(y: 64).allowsHitTesting(false)
+                }
+            }
             if let error = player.error {
                 VStack(spacing: 14) {
                     Text(error).multilineTextAlignment(.center).frame(maxWidth: 440)
@@ -303,7 +311,7 @@ struct PlayerView: View {
         NowPlaying.shared.refresh()
         // A downloaded film or episode plays from the device.
         let source = Downloads.shared.localURL(app.activeId, item.url)?.absoluteString ?? item.url
-        player.load(source, startAt: ms, allowCleartext: app.provider?.allowCleartext ?? false)
+        player.load(source, startAt: ms, allowCleartext: app.provider?.allowCleartext ?? false, live: request.live)
     }
 
     /** Twice a second: save every 10 s, and count down to the next episode in the last minute. */
