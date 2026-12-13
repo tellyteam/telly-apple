@@ -153,6 +153,27 @@ extension EnvironmentValues {
 }
 
 extension EnvironmentValues {
+    /**
+     * An iPad window taller than it is wide, or narrower than any full-screen landscape iPad
+     * (1024): where people browse. The app's sidebar hides until asked for, and categories are
+     * a menu in the page's title, so the posters and channels get the width. Measured on the
+     * window, not the page, so the sidebar coming and going doesn't flip it.
+     */
+    @Entry var browseLayout = false
+}
+
+extension Device {
+    /** See browseLayout: never on a phone (it has its own tabs) or a Mac. */
+    @MainActor static func browseLayout(_ size: CGSize) -> Bool {
+        #if os(iOS)
+        !phone && (size.width < 1000 || size.width < size.height)
+        #else
+        false
+        #endif
+    }
+}
+
+extension EnvironmentValues {
     /** A short height: an iPhone held sideways, where every line at the top counts. */
     var shortHeight: Bool {
         #if os(iOS)

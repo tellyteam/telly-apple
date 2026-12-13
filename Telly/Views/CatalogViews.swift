@@ -1,18 +1,32 @@
 import SwiftUI
 
-/** Categories on the left, a poster grid on the right. Shared by Films and Series. */
+/**
+ * Categories on the left, a poster grid on the right; on an iPad held upright, the categories
+ * are a bar above the posters instead (CategoryBar). Shared by Films and Series.
+ */
 private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
     let title: String
     let catalogue: Catalogue<Item>?
     let loading: Bool
     @ViewBuilder let card: (Item) -> Card
+
+    init(title: String, catalogue: Catalogue<Item>?, loading: Bool, @ViewBuilder card: @escaping (Item) -> Card) {
+        self.title = title
+        self.catalogue = catalogue
+        self.loading = loading
+        self.card = card
+        _group = SceneStorage("category." + title)
+    }
     @Environment(\.compactWidth) private var compact
+    /** An iPad held upright (see browseLayout): the categories are a bar above the posters. */
+    @Environment(\.browseLayout) private var browse
     /**
      * An iPhone's page too narrow for a column of categories beside the list: they're a menu
-     * instead. (Not on iPad: switching while it turns upsets the sidebar's layout.)
+     * instead. (An iPad goes by browseLayout, measured on the window, not this page.)
      */
     @State private var narrow = false
-    @State private var group: String?
+    /** The chosen category, kept for the window (and when the page is remade). */
+    @SceneStorage private var group: String?
     @State private var filter = ""
     /** What the filter matched, worked out off the main thread; nil while there's no filter. */
     @State private var matches: [Item]?
@@ -23,18 +37,23 @@ private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
         let groups = catalogue?.groups
         HStack(spacing: 0) {
             // At a narrow width the categories are a menu in the bar instead (see groupMenu).
-            if !(compact || narrow) { categories; Divider() }
+            if !(compact || narrow || browse) { categories; Divider() }
             if groups == nil {
                 Message(title: loading ? "Loading…" : "Nothing here yet")
             } else {
                 PosterGrid { ForEach(matches ?? inGroup) { card($0) } }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if browse, let groups, !groups.isEmpty {
+                            CategoryBar(options: options(groups), selection: $group).padding(.horizontal, 20).padding(.vertical, 8)
+                        }
+                    }
                     .filterField($filter, prompt: "Filter \(title.lowercased())")
             }
         }
         .navigationTitle(group == Self.all || group == nil ? title : group!)
         .inlineTitle()
         .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { narrow = $0 && Device.phone }
-        .toolbar { if compact || narrow, let groups, !groups.isEmpty { ToolbarItem(placement: .primaryAction) { groupMenu(groups) } } }
+        .toolbar { if (compact || narrow) && !browse, let groups, !groups.isEmpty { ToolbarItem(placement: .primaryAction) { groupMenu(groups) } } }
         // All, so the filter searches everything from the start.
         .onAppear { if group == nil { group = Self.all } }
         .task(id: FilterKey(text: filter, group: group, list: catalogue?.version)) { await runFilter() }
@@ -68,12 +87,21 @@ private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
             .frame(width: 280)
     }
 
+    private func options(_ groups: [ItemGroup<Item>]) -> [CategoryOption] {
+        [CategoryOption(id: Self.all, name: "All \(title.lowercased())", count: catalogue?.all.count)]
+            + groups.map { CategoryOption(id: $0.name, name: $0.name, count: $0.items.count) }
+    }
+
+    private func categoryPicker(_ groups: [ItemGroup<Item>]) -> some View {
+        Picker("Category", selection: $group) {
+            Text("All \(title.lowercased())").tag(Optional(Self.all))
+            ForEach(groups) { g in Text(g.name).tag(Optional(g.name)) }
+        }
+    }
+
     private func groupMenu(_ groups: [ItemGroup<Item>]) -> some View {
         Menu {
-            Picker("Category", selection: $group) {
-                Text("All \(title.lowercased())").tag(Optional(Self.all))
-                ForEach(groups) { g in Text(g.name).tag(Optional(g.name)) }
-            }
+            categoryPicker(groups)
         } label: {
             Label("Categories", systemImage: "line.3.horizontal.decrease.circle")
         }

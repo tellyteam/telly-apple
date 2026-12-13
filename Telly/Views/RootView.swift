@@ -25,6 +25,10 @@ struct RootView: View {
     @State private var added: String?
     /** What the join sheet did, acted on once it has closed. */
     @State private var joinOutcome: JoinOutcome?
+    /** See browseLayout: the window, measured here once for every page. */
+    @State private var browse = false
+    /** The sidebar: hidden until asked for in the browse layout, docked otherwise. */
+    @State private var columns: NavigationSplitViewVisibility = .all
 
     var body: some View {
         @Bindable var app = app
@@ -36,7 +40,7 @@ struct RootView: View {
             } else if compact || Device.phone {
                 PhoneTabs()
             } else {
-                NavigationSplitView {
+                NavigationSplitView(columnVisibility: $columns) {
                     List(selection: $app.page) {
                         ForEach(sections) { s in Label(s.rawValue, systemImage: s.icon).tag(s) }
                     }
@@ -69,6 +73,8 @@ struct RootView: View {
                     }
                         .id(app.page)
                 }
+                // Once a page is picked in the browse layout, the sidebar is out of its way.
+                .onChange(of: app.page) { if browse { columns = .detailOnly } }
                 #if DEBUG
                 .onAppear { if let p = DevHooks.env["TELLY_DEV_PAGE"].flatMap({ v in Page.allCases.first { $0.rawValue.lowercased() == v } }) { app.page = p } }
                 #endif
@@ -84,6 +90,9 @@ struct RootView: View {
         }
         .background(Theme.background)
         .background { if app.provider != nil { ArtKeeper() } }
+        // The sidebar hidden in the browse layout, docked otherwise.
+        .onGeometryChange(for: Bool.self) { Device.browseLayout($0.size) } action: { browse = $0; columns = $0 ? .detailOnly : .all }
+        .environment(\.browseLayout, browse)
         #if os(iOS)
         // Folding or unfolding an iPhone changes the width: portrait-only, or free to turn.
         .onChange(of: compact) { Device.screenChanged() }
