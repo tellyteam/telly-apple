@@ -59,6 +59,25 @@ enum Xtream {
         server.absoluteString + [kind, username, password, "\(id).\(ext)"].map(encode).joined(separator: "/")
     }
 
+    /**
+     * A saved stream address moved to [server] and this login: `…/{kind}/{user}/{pass}/{file}`
+     * becomes what [streamURL] gives now. Saved addresses keep whatever server and login they were
+     * made with, so after either changes they'd point at a server that's gone. Anything that isn't
+     * an Xtream stream address comes back unchanged. Mirrors telly-android's rebaseStreamUrl.
+     */
+    static func rebaseStreamURL(_ saved: String, server: URL, username: String, password: String) -> String {
+        // The path as sent, so a "/" inside the login (%2F) doesn't split it.
+        guard let c = URLComponents(string: saved), let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              c.host?.isEmpty == false else { return saved }
+        var segments = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        if segments.first == "" { segments.removeFirst() }
+        guard segments.count >= 4, streamKinds.contains(segments[segments.count - 4]),
+              let file = segments.last?.removingPercentEncoding, !file.isEmpty else { return saved }
+        return streamPrefix(server, segments[segments.count - 4], username, password) + encode(file)
+    }
+
+    private static let streamKinds: Set<String> = ["live", "movie", "series"]
+
     // MARK: Account
 
     struct Account {

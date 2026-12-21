@@ -261,6 +261,8 @@ final class AppModel {
      */
     private func use(_ p: Provider, refreshing always: Bool = false) async {
         provider = p
+        // A saved provider here, or a new or changed one only once it has answered (saveProvider).
+        followProvider(p)
         HTTP.shared.allowCleartext = p.allowCleartext
         Task {
             await withTaskGroup(of: Void.self) { group in
@@ -277,6 +279,23 @@ final class AppModel {
             await syncNow()
             if always { await refresh() } else if !Device.inBackground, !(await refreshIfStale()) { await checkForNewEpisodes() }
         }
+    }
+
+    /**
+     * Points Continue watching's saved stream addresses at [p]'s server and login. They keep the
+     * ones they were saved with, so after a change of server they'd fail to play. Saved addresses
+     * already broken that way are mended the next time the provider comes into use.
+     */
+    private func followProvider(_ p: Provider) {
+        guard case let .xtream(_, server, username, password, _) = p, let url = try? Xtream.serverURL(server) else { return }
+        let moved = history.map { entry in
+            var e = entry
+            e.items = e.items.map { var c = $0; c.url = Xtream.rebaseStreamURL(c.url, server: url, username: username, password: password); return c }
+            return e
+        }
+        guard moved != history else { return }
+        history = moved
+        keep("history", history)
     }
 
     /** Fetches the lists again if they're old, or there are none; whether it did (and checked for new episodes). */

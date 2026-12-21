@@ -15,6 +15,35 @@ final class XtreamTests: XCTestCase {
                        "https://tv.example/player_api.php?username=me&password=a%20b&action=get_series")
     }
 
+    func testASavedStreamAddressMovesToTheNewServerAndLogin() throws {
+        let moved = try Xtream.serverURL("http://new.example:2095")
+        XCTAssertEqual(Xtream.rebaseStreamURL("https://tv.example:8080/series/me/secret/201.mkv", server: moved, username: "me2", password: "pass2"),
+                       "http://new.example:2095/series/me2/pass2/201.mkv")
+        XCTAssertEqual(Xtream.rebaseStreamURL("https://tv.example:8080/live/me/secret/101.m3u8", server: moved, username: "me", password: "secret"),
+                       "http://new.example:2095/live/me/secret/101.m3u8")
+        // Moved from a server under a path, or onto one.
+        XCTAssertEqual(Xtream.rebaseStreamURL("http://old.example/panel/movie/me/secret/55.mkv", server: try Xtream.serverURL("https://new.example/iptv"),
+                                              username: "me", password: "secret"),
+                       "https://new.example/iptv/movie/me/secret/55.mkv")
+    }
+
+    func testAMovedAddressIsExactlyWhatTheListsGive() throws {
+        let server = try Xtream.serverURL("https://tv.example")
+        let fresh = Xtream.streamURL(server, "series", "me", "p@ss/word", "201", "mkv")
+        let old = Xtream.streamURL(try Xtream.serverURL("old.example"), "series", "me", "p@ss/word", "201", "mkv")
+        XCTAssertEqual(Xtream.rebaseStreamURL(old, server: server, username: "me", password: "p@ss/word"), fresh)
+        XCTAssertEqual(Xtream.streamPrefix(server, "series", "me", "p@ss/word") + "201.mkv", fresh)
+        XCTAssertEqual(Playback.progressKey(Xtream.rebaseStreamURL(old, server: server, username: "me", password: "p@ss/word")), Playback.progressKey(fresh))
+    }
+
+    func testAddressesThatArentXtreamStreamsAreLeftAlone() throws {
+        let server = try Xtream.serverURL("https://tv.example")
+        let m3u = "http://cdn.example/hls/channel/index.m3u8"
+        XCTAssertEqual(Xtream.rebaseStreamURL(m3u, server: server, username: "me", password: "secret"), m3u)
+        XCTAssertEqual(Xtream.rebaseStreamURL("not a url", server: server, username: "me", password: "secret"), "not a url")
+        XCTAssertEqual(Xtream.rebaseStreamURL("http://old.example/a.ts", server: server, username: "me", password: "secret"), "http://old.example/a.ts")
+    }
+
     func testLenientCatalogues() throws {
         let s = try Xtream.serverURL("https://tv.example")
         let json = try JSONSerialization.jsonObject(with: Data(#"[{"stream_id":5,"name":" Film ","category_id":"1","container_extension":"mkv","added":"1700000000"},{"name":"no id"}]"#.utf8))
