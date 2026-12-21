@@ -287,15 +287,22 @@ final class AppModel {
      * already broken that way are mended the next time the provider comes into use.
      */
     private func followProvider(_ p: Provider) {
-        guard case let .xtream(_, server, username, password, _) = p, let url = try? Xtream.serverURL(server) else { return }
+        guard let move = Self.rebaser(p) else { return }
+        if let activeId { Downloads.shared.follow(providerId: activeId, move: move) }
         let moved = history.map { entry in
             var e = entry
-            e.items = e.items.map { var c = $0; c.url = Xtream.rebaseStreamURL(c.url, server: url, username: username, password: password); return c }
+            e.items = e.items.map { var c = $0; c.url = move(c.url); return c }
             return e
         }
         guard moved != history else { return }
         history = moved
         keep("history", history)
+    }
+
+    /** Moves a saved stream address to [p]'s server and login; nil for a provider that isn't Xtream. */
+    private static func rebaser(_ p: Provider) -> ((String) -> String)? {
+        guard case let .xtream(_, server, username, password, _) = p, let url = try? Xtream.serverURL(server) else { return nil }
+        return { Xtream.rebaseStreamURL($0, server: url, username: username, password: password) }
     }
 
     /** Fetches the lists again if they're old, or there are none; whether it did (and checked for new episodes). */
@@ -464,6 +471,9 @@ final class AppModel {
             // A new provider comes into use; editing another one leaves the one in use alone.
             page = .home
             await activate(saved)
+        } else if let move = Self.rebaser(p) {
+            // Its downloads carry on overnight without it in use, so they follow now (its history, once it's in use).
+            Downloads.shared.follow(providerId: saved.id, move: move)
         }
     }
 
