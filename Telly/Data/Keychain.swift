@@ -158,6 +158,6 @@ enum Records {
     }
 
     static func delete(_ id: String?) {
-        for base in ["favourites", "progress", "history", "sync-ledger"] { Store.delete(name(base, id)) }
+        for base in ["favourites", "progress", "history", "sync-ledger", "starred-categories"] { Store.delete(name(base, id)) }
     }
 }

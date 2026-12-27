@@ -2,16 +2,18 @@ import SwiftUI
 
 /**
  * Categories on the left, a poster grid on the right; on an iPad held upright, the categories
- * are a bar above the posters instead (CategoryBar). Shared by Films and Series.
+ * are a bar above the posters instead (CategoryBar), and on an iPhone. Shared by Films and Series.
  */
 private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
     let title: String
+    let kind: FavKind
     let catalogue: Catalogue<Item>?
     let loading: Bool
     @ViewBuilder let card: (Item) -> Card
 
-    init(title: String, catalogue: Catalogue<Item>?, loading: Bool, @ViewBuilder card: @escaping (Item) -> Card) {
+    init(title: String, kind: FavKind, catalogue: Catalogue<Item>?, loading: Bool, @ViewBuilder card: @escaping (Item) -> Card) {
         self.title = title
+        self.kind = kind
         self.catalogue = catalogue
         self.loading = loading
         self.card = card
@@ -21,7 +23,7 @@ private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
     /** An iPad held upright (see browseLayout): the categories are a bar above the posters. */
     @Environment(\.browseLayout) private var browse
     /**
-     * An iPhone's page too narrow for a column of categories beside the list: they're a menu
+     * An iPhone's page too narrow for a column of categories beside the list: they're a bar
      * instead. (An iPad goes by browseLayout, measured on the window, not this page.)
      */
     @State private var narrow = false
@@ -35,16 +37,17 @@ private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
 
     var body: some View {
         let groups = catalogue?.groups
+        // No room for a column: a bar above the posters instead.
+        let bar = compact || narrow || browse
         HStack(spacing: 0) {
-            // At a narrow width the categories are a menu in the bar instead (see groupMenu).
-            if !(compact || narrow || browse) { categories; Divider() }
+            if !bar { CategoryColumn(options: options(groups ?? []), selection: $group, width: 280); Divider() }
             if groups == nil {
                 Message(title: loading ? "Loading…" : "Nothing here yet")
             } else {
                 PosterGrid { ForEach(matches ?? inGroup) { card($0) } }
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        if browse, let groups, !groups.isEmpty {
-                            CategoryBar(options: options(groups), selection: $group).padding(.horizontal, 20).padding(.vertical, 8)
+                    .topBar {
+                        if bar, let groups, !groups.isEmpty {
+                            CategoryBar(options: options(groups), selection: $group).padding(.horizontal, compact ? 16 : 20).padding(.vertical, 8)
                         }
                     }
                     .filterField($filter, prompt: "Filter \(title.lowercased())")
@@ -53,7 +56,6 @@ private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
         .navigationTitle(group == Self.all || group == nil ? title : group!)
         .inlineTitle()
         .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { narrow = $0 && Device.phone }
-        .toolbar { if (compact || narrow) && !browse, let groups, !groups.isEmpty { ToolbarItem(placement: .primaryAction) { groupMenu(groups) } } }
         // All, so the filter searches everything from the start.
         .onAppear { if group == nil { group = Self.all } }
         .task(id: FilterKey(text: filter, group: group, list: catalogue?.version)) { await runFilter() }
@@ -73,38 +75,9 @@ private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
         if !Task.isCancelled { matches = found }
     }
 
-    private var categories: some View {
-            List(selection: $group) {
-                if let catalogue, !catalogue.groups.isEmpty {
-                    HStack { Text("All \(title.lowercased())").lineLimit(1); Spacer(); Text("\(catalogue.all.count)").foregroundStyle(Theme.faint).font(.caption) }
-                        .tag(Self.all)
-                }
-                ForEach(catalogue?.groups ?? []) { g in
-                    HStack { Text(g.name).lineLimit(1); Spacer(); Text("\(g.items.count)").foregroundStyle(Theme.faint).font(.caption) }.tag(g.name)
-                }
-            }
-            .listStyle(.plain)
-            .frame(width: 280)
-    }
-
     private func options(_ groups: [ItemGroup<Item>]) -> [CategoryOption] {
-        [CategoryOption(id: Self.all, name: "All \(title.lowercased())", count: catalogue?.all.count)]
-            + groups.map { CategoryOption(id: $0.name, name: $0.name, count: $0.items.count) }
-    }
-
-    private func categoryPicker(_ groups: [ItemGroup<Item>]) -> some View {
-        Picker("Category", selection: $group) {
-            Text("All \(title.lowercased())").tag(Optional(Self.all))
-            ForEach(groups) { g in Text(g.name).tag(Optional(g.name)) }
-        }
-    }
-
-    private func groupMenu(_ groups: [ItemGroup<Item>]) -> some View {
-        Menu {
-            categoryPicker(groups)
-        } label: {
-            Label("Categories", systemImage: "line.3.horizontal.decrease.circle")
-        }
+        groups.isEmpty ? [] : [CategoryOption(id: Self.all, name: "All \(title.lowercased())", count: catalogue?.all.count)]
+            + groups.map { CategoryOption(id: $0.name, name: $0.name, count: $0.items.count, kind: kind) }
     }
 
     /** The chosen category, or every item once (prepared with the list, not here). */
@@ -116,7 +89,7 @@ private struct CatalogLayout<Item: CatalogueItem, Card: View>: View {
 struct FilmsView: View {
     @Environment(AppModel.self) private var app
     var body: some View {
-        CatalogLayout(title: "Films", catalogue: app.filmCatalogue, loading: app.refreshing) { f in
+        CatalogLayout(title: "Films", kind: .film, catalogue: app.filmCatalogue, loading: app.refreshing) { f in
             NavigationLink(value: FilmLink(film: f)) {
                 PosterCard(title: f.name, image: f.logo, progress: app.progressOf(f.url).map(\.fraction), watched: app.isWatched(.film, f.id))
             }
@@ -129,7 +102,7 @@ struct FilmsView: View {
 struct SeriesListView: View {
     @Environment(AppModel.self) private var app
     var body: some View {
-        CatalogLayout(title: "Series", catalogue: app.seriesCatalogue, loading: app.refreshing) { s in
+        CatalogLayout(title: "Series", kind: .series, catalogue: app.seriesCatalogue, loading: app.refreshing) { s in
             NavigationLink(value: s) { PosterCard(title: s.name, image: s.cover, watched: app.isWatched(.series, s.id)) }
                 .buttonStyle(.plain)
                 .contextMenu { FavouriteMenuItem(kind: .series, id: s.id) }
@@ -197,16 +170,21 @@ struct MyListView: View {
 }
 
 struct SearchView: View {
+    private struct SearchKey: Equatable { let text: String; let lists: [UUID?] }
+
     @Environment(AppModel.self) private var app
     @State private var query = ""
+    /** What the last search found; it stays up while the next one runs. */
+    @State private var found = AppModel.Found()
 
     var body: some View {
-        let r = app.search(query)
+        let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        let r = typed ? found : AppModel.Found()
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !typed {
                     Message(title: "Search films, series and channels").padding(.top, 120)
-                } else if r.live.isEmpty && r.films.isEmpty && r.series.isEmpty {
+                } else if r.isEmpty && r.query == query {
                     Message(title: "Nothing matches “\(query)”").padding(.top, 120)
                 }
                 if !r.series.isEmpty {
@@ -224,6 +202,14 @@ struct SearchView: View {
             .padding(.vertical, 20)
         }
         .filterField($query, prompt: "Films, series and channels")
+        .task(id: SearchKey(text: query, lists: [app.liveCatalogue?.version, app.filmCatalogue?.version, app.seriesCatalogue?.version])) {
+            guard typed else { found = AppModel.Found(); return }
+            // A short pause in typing first, so each key press doesn't search every list.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let result = await app.search(query)
+            if !Task.isCancelled { found = result }
+        }
         .navigationTitle("Search")
         .detailDestinations()
     }

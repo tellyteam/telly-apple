@@ -131,6 +131,11 @@ final class AppModel {
     var meta = Meta()
 
     var favourites: [String] = []
+    /** Categories starred for the provider in use, as [favKey] of their names. Kept on this device, not synced. */
+    private(set) var starredCategories: [String] = []
+    /** The newest films and series in starred categories, for Home; nil while there are none. */
+    private(set) var starredFilms: [Channel]?
+    private(set) var starredSeries: [Series]?
     var progress: [String: Progress] = [:]
     var history: [LastWatched] = []
     var settings = Settings()
@@ -244,6 +249,7 @@ final class AppModel {
     private func activate(_ saved: SavedProvider) async {
         let r = Records.load(saved.id)
         (favourites, progress, history, ledger) = (r.favourites, r.progress, r.history, r.ledger)
+        starredCategories = Store.read(Records.name("starred-categories", saved.id), as: [String].self) ?? []
         activeId = saved.id
         seedWatched()
         // Any watched while telly was closed (or ended before it could remove them).
@@ -338,18 +344,23 @@ final class AppModel {
 
     private func setFilms(_ groups: [ItemGroup<Channel>], for p: Provider) async {
         let turn = catalogueTurn
-        let c = await Task.detached(priority: .userInitiated) { Catalogue(groups) }.value
+        let starred = starredNames(.film)
+        let (c, newest) = await Task.detached(priority: .userInitiated) { let c = Catalogue(groups); return (c, c.newest(in: starred)) }.value
         guard provider == p, turn == catalogueTurn else { return }
         Self.letGo(filmCatalogue)
-        filmCatalogue = c
+        (filmCatalogue, starredFilms) = (c, newest)
+        // Starred or unstarred while the list was being prepared.
+        if starredNames(.film) != starred { updateStarredRow(.film) }
     }
 
     private func setSeries(_ groups: [ItemGroup<Series>], for p: Provider) async {
         let turn = catalogueTurn
-        let c = await Task.detached(priority: .userInitiated) { Catalogue(groups) }.value
+        let starred = starredNames(.series)
+        let (c, newest) = await Task.detached(priority: .userInitiated) { let c = Catalogue(groups); return (c, c.newest(in: starred)) }.value
         guard provider == p, turn == catalogueTurn else { return }
         Self.letGo(seriesCatalogue)
-        seriesCatalogue = c
+        (seriesCatalogue, starredSeries) = (c, newest)
+        if starredNames(.series) != starred { updateStarredRow(.series) }
     }
 
     private func clearCatalogues() {
@@ -357,6 +368,7 @@ final class AppModel {
         savedListsRead = false
         let old = (liveCatalogue, filmCatalogue, seriesCatalogue)
         (liveCatalogue, filmCatalogue, seriesCatalogue) = (nil, nil, nil)
+        (starredFilms, starredSeries) = (nil, nil)
         Self.letGo(old)
     }
 
@@ -503,6 +515,7 @@ final class AppModel {
             await activate(next)
         } else {
             (favourites, progress, history, ledger) = ([], [:], [], SyncLedger())
+            starredCategories = []
             activeId = nil
             meta.activeProvider = nil
             meta.save()
@@ -535,29 +548,67 @@ final class AppModel {
     func film(_ id: String) -> Channel? { filmCatalogue?.byId[id] }
     func seriesItem(_ id: String) -> Series? { seriesCatalogue?.byId[id] }
 
-    /** Names that start with [query] first, then any that contain it, from the prepared names. */
-    func search(_ query: String, limit: Int = 40) -> (live: [Channel], films: [Channel], series: [Series]) {
-        let q = Catalogue<Channel>.fold(query.trimmingCharacters(in: .whitespaces))
-        guard !q.isEmpty else { return ([], [], []) }
-        func find<T: CatalogueItem>(_ c: Catalogue<T>?) -> [T] {
-            guard let c else { return [] }
-            var starts: [T] = [], contains: [T] = []
-            for (name, item) in zip(c.folded, c.all) {
-                if name.hasPrefix(q) || name.contains(" \(q)") { starts.append(item) } else if name.contains(q) { contains.append(item) }
-                if starts.count >= limit { break }
-            }
-            return Array((starts + contains).prefix(limit))
-        }
-        return (find(liveCatalogue), find(filmCatalogue), find(seriesCatalogue))
+    /** What Search shows for a query. */
+    struct Found: Sendable {
+        var query = ""
+        var live: [Channel] = []
+        var films: [Channel] = []
+        var series: [Series] = []
+        var isEmpty: Bool { live.isEmpty && films.isEmpty && series.isEmpty }
     }
 
-    /** Newest first, across every category (worked out once per update). */
-    func recentlyAdded(films n: Int = 24) -> [Channel] { Array((filmCatalogue?.newest ?? []).prefix(n)) }
+    /** Searches every list off the main thread, so typing never waits for it. */
+    func search(_ query: String) async -> Found { await Self.search(query, liveCatalogue, filmCatalogue, seriesCatalogue) }
 
-    func recentlyUpdatedSeries(_ n: Int = 24) -> [Series] { Array((seriesCatalogue?.newest ?? []).prefix(n)) }
+    private nonisolated static func search(_ query: String, _ live: Catalogue<Channel>?, _ films: Catalogue<Channel>?,
+                                           _ series: Catalogue<Series>?) async -> Found {
+        Found(query: query, live: live?.search(query) ?? [], films: films?.search(query) ?? [], series: series?.search(query) ?? [])
+    }
+
+    /** Newest first, from the starred categories, or from every one while none is starred (worked out once per update). */
+    func recentlyAdded(films n: Int = 24) -> [Channel] { Array((starredFilms ?? filmCatalogue?.newest ?? []).prefix(n)) }
+
+    func recentlyUpdatedSeries(_ n: Int = 24) -> [Series] { Array((starredSeries ?? seriesCatalogue?.newest ?? []).prefix(n)) }
 
     /** The live group a channel belongs to, for zapping. */
     func liveGroup(of c: Channel) -> [Channel] { live?.first { $0.name == c.group }?.items ?? [c] }
+
+    // MARK: Starred categories
+
+    func isStarred(_ kind: FavKind, _ category: String) -> Bool { starredCategories.contains(favKey(kind, category)) }
+
+    /** Stars a category, or takes its star away: starred ones come first in the lists and fill Home's new rows. */
+    func toggleStar(_ kind: FavKind, _ category: String) {
+        let key = favKey(kind, category)
+        if starredCategories.contains(key) { starredCategories.removeAll { $0 == key } } else { starredCategories.append(key) }
+        keep("starred-categories", starredCategories)
+        updateStarredRow(kind)
+    }
+
+    private func starredNames(_ kind: FavKind) -> Set<String> {
+        let prefix = favKey(kind, "")
+        return Set(starredCategories.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+    }
+
+    /** Works out Home's new row again after a star changed, off the main thread; the last change wins. */
+    private func updateStarredRow(_ kind: FavKind) {
+        let names = starredNames(kind)
+        switch kind {
+        case .film:
+            guard let list = filmCatalogue else { return }
+            Task {
+                let newest = await Task.detached(priority: .userInitiated) { list.newest(in: names) }.value
+                if filmCatalogue?.version == list.version, starredNames(kind) == names { starredFilms = newest }
+            }
+        case .series:
+            guard let list = seriesCatalogue else { return }
+            Task {
+                let newest = await Task.detached(priority: .userInitiated) { list.newest(in: names) }.value
+                if seriesCatalogue?.version == list.version, starredNames(kind) == names { starredSeries = newest }
+            }
+        default: break
+        }
+    }
 
     // MARK: My List
 

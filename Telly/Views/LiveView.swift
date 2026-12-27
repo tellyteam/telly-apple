@@ -2,7 +2,7 @@ import SwiftUI
 
 /**
  * Categories on the left, their channels on the right; tap a channel to watch. On an iPad held
- * upright, the categories are a bar above the channels instead (CategoryBar).
+ * upright, and on an iPhone, the categories are a bar above the channels instead (CategoryBar).
  */
 struct LiveView: View {
     @Environment(AppModel.self) private var app
@@ -10,7 +10,7 @@ struct LiveView: View {
     /** An iPad held upright (see browseLayout): the categories are a bar above the channels. */
     @Environment(\.browseLayout) private var browse
     /**
-     * An iPhone's page too narrow for a column of categories beside the list: they're a menu
+     * An iPhone's page too narrow for a column of categories beside the list: they're a bar
      * instead. (An iPad goes by browseLayout, measured on the window, not this page.)
      */
     @State private var narrow = false
@@ -24,13 +24,18 @@ struct LiveView: View {
 
     var body: some View {
         let groups = app.live ?? []
+        // No room for a column: a bar above the channels instead.
+        let bar = compact || narrow || browse
         HStack(spacing: 0) {
-            // At a narrow width the categories are a menu in the bar instead.
-            if !(compact || narrow || browse) { categories(groups); Divider() }
+            if !bar {
+                // A share of the page, so the channels keep room for their names beside the sidebar.
+                CategoryColumn(options: options(groups), selection: $group, width: min(300, max(200, width * 0.32)))
+                Divider()
+            }
             let channels = matches ?? inGroup
             VStack(spacing: 0) {
-            if browse, app.live != nil {
-                CategoryBar(options: options(groups), selection: $group).padding(.horizontal, 20).padding(.vertical, 8)
+            if bar, app.live != nil {
+                CategoryBar(options: options(groups), selection: $group).padding(.horizontal, compact ? 16 : 20).padding(.vertical, 8)
             }
             if app.live == nil {
                 Message(title: app.refreshing ? "Loading channels…" : "No channels yet", detail: app.loadError)
@@ -53,7 +58,6 @@ struct LiveView: View {
         .navigationTitle(group == Self.favourites ? "Favourites" : group == Self.all ? "All channels" : group ?? "Live TV")
         .inlineTitle()
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0; narrow = $0 < 720 && Device.phone }
-        .toolbar { if (compact || narrow) && !browse, !groups.isEmpty { ToolbarItem(placement: .primaryAction) { groupMenu(groups) } } }
         // All, so the filter searches every channel from the start.
         .onAppear { if group == nil { group = Self.all } }
         .task(id: FilterKey(text: filter, group: group, list: app.liveCatalogue?.version, favourites: app.favourites.count)) { await runFilter() }
@@ -76,52 +80,7 @@ struct LiveView: View {
         // Favourites always first, even when empty (PLAYBACK.md, Lists).
         [CategoryOption(id: Self.favourites, name: "Favourites", icon: "star.fill")]
             + (groups.isEmpty ? [] : [CategoryOption(id: Self.all, name: "All channels", count: app.liveCatalogue?.all.count)])
-            + groups.map { CategoryOption(id: $0.name, name: $0.name, count: $0.items.count) }
-    }
-
-    private func categoryPicker(_ groups: [ItemGroup<Channel>]) -> some View {
-        Picker("Category", selection: $group) {
-            // Always first, even when empty (PLAYBACK.md, Lists).
-            Label("Favourites", systemImage: "star.fill").tag(Optional(Self.favourites))
-            if !groups.isEmpty { Text("All channels").tag(Optional(Self.all)) }
-            ForEach(groups) { g in Text(g.name).tag(Optional(g.name)) }
-        }
-    }
-
-    private func groupMenu(_ groups: [ItemGroup<Channel>]) -> some View {
-        Menu {
-            categoryPicker(groups)
-        } label: {
-            Label("Categories", systemImage: "line.3.horizontal.decrease.circle")
-        }
-    }
-
-    private func categories(_ groups: [ItemGroup<Channel>]) -> some View {
-            List(selection: $group) {
-                // Always first, even when empty (PLAYBACK.md, Lists).
-                Label("Favourites", systemImage: "star.fill").tag(Self.favourites)
-                    .listRowBackground(rowBackground(Self.favourites))
-                if !groups.isEmpty {
-                    HStack { Text("All channels"); Spacer(); Text("\(app.liveCatalogue?.all.count ?? 0)").foregroundStyle(Theme.faint).font(.caption) }
-                        .tag(Self.all)
-                        .listRowBackground(rowBackground(Self.all))
-                }
-                ForEach(groups) { g in
-                    HStack { Text(g.name).lineLimit(1); Spacer(); Text("\(g.items.count)").foregroundStyle(Theme.faint).font(.caption) }
-                        .tag(g.name)
-                        .listRowBackground(rowBackground(g.name))
-                }
-            }
-            .listStyle(.plain)
-            // On the page's slate like the channels, not the system's black.
-            .scrollContentBackground(.hidden)
-            // A share of the page, so the channels keep room for their names beside the sidebar.
-            .frame(width: min(300, max(200, width * 0.32)))
-    }
-
-    /** The chosen category in the accent's soft fill, the rest clear on the slate. */
-    private func rowBackground(_ tag: String) -> some View {
-        (group == tag ? Theme.accent.opacity(0.16) : Color.clear).clipShape(RoundedRectangle(cornerRadius: 8)).padding(.horizontal, 6)
+            + groups.map { CategoryOption(id: $0.name, name: $0.name, count: $0.items.count, kind: .live) }
     }
 
     private static let favourites = "\u{1}favourites"
