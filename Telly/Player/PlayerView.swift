@@ -126,19 +126,22 @@ struct PlayerView: View {
             }
             .padding(.horizontal, 24).padding(.top, 18)
             Spacer()
-            HStack(spacing: 56) {
-                if request.live {
-                    roundButton("chevron.up", "Previous channel") { zap(-1) }.disabled(index == 0)
-                } else {
-                    roundButton("gobackward.10", "Back 10 seconds") { player.skip(-10); scheduleHide() }
-                }
-                roundButton(player.playing ? "pause.fill" : "play.fill", player.playing ? "Pause" : "Play", big: true) {
-                    player.togglePlay(); scheduleHide()
-                }
-                if request.live {
-                    roundButton("chevron.down", "Next channel") { zap(1) }.disabled(!hasNext)
-                } else {
-                    roundButton("goforward.10", "Forward 10 seconds") { player.skip(10); scheduleHide() }
+            // Not over an error: its Try again and Close sit in the same place.
+            if player.error == nil {
+                HStack(spacing: 56) {
+                    if request.live {
+                        roundButton("chevron.up", "Previous channel") { zap(-1) }.disabled(index == 0)
+                    } else {
+                        roundButton("gobackward.10", "Back 10 seconds") { player.skip(-10); scheduleHide() }
+                    }
+                    roundButton(player.playing ? "pause.fill" : "play.fill", player.playing ? "Pause" : "Play", big: true) {
+                        player.togglePlay(); scheduleHide()
+                    }
+                    if request.live {
+                        roundButton("chevron.down", "Next channel") { zap(1) }.disabled(!hasNext)
+                    } else {
+                        roundButton("goforward.10", "Forward 10 seconds") { player.skip(10); scheduleHide() }
+                    }
                 }
             }
             Spacer()
