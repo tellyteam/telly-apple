@@ -10,12 +10,12 @@ struct HomeView: View {
     @State private var openFilm: FilmLink?
 
     var body: some View {
-        // No billboard on a phone-sized screen: Continue watching, first, shows the same. A
-        // folding iPhone opened out has the room for one.
-        let hero = shortcuts && compact ? nil : app.continueWatching.first
+        let watching = app.continueWatching, hero = watching.first
+        // On a phone-sized screen the row starts after the one in the big picture, not with it again.
+        let row = shortcuts && compact ? Array(watching.dropFirst()) : watching
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                if let hero { Hero(entry: hero, open: open) } else if app.continueWatching.isEmpty {
+                if let hero { Hero(entry: hero, open: open) } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Welcome to telly").font(.largeTitle.weight(.bold))
                         Text(app.provider?.isXtream == true
@@ -27,12 +27,10 @@ struct HomeView: View {
                 }
                 if Plus.shared.reminderDue {
                     PlusReminder().padding(.horizontal, pageInset(compact))
-                        // First on the page, it goes below Refresh and Downloads, as the welcome does.
-                        .padding(.top, shortcuts && hero == nil && !app.continueWatching.isEmpty ? 60 : 0)
                 }
-                if !app.continueWatching.isEmpty {
+                if !row.isEmpty {
                     Shelf(title: "Continue watching") {
-                        ForEach(app.continueWatching, id: \.slot) { h in ContinueCard(entry: h, open: open) }
+                        ForEach(row, id: \.slot) { h in ContinueCard(entry: h, open: open) }
                     }
                 }
                 let mine = app.favouriteItems()
@@ -78,8 +76,6 @@ struct HomeView: View {
                 }
                 if let error = app.loadError { Text(error).foregroundStyle(.orange).padding(.horizontal, pageInset(compact)) }
             }
-            // Room for the buttons beside the first heading, clear of the row below it.
-            .padding(.top, shortcuts ? 10 : 0)
             .padding(.bottom, 40)
             // Smaller cards on a phone, so a row shows more than two.
             .environment(\.cardScale, compact ? 0.78 : 1)
@@ -133,12 +129,24 @@ private struct Hero: View {
         let p = entry.live ? nil : app.progressOf(item.url)
         ZStack(alignment: .bottomLeading) {
             // Runs up under the status bar, so the top of the screen matches the rest of Home.
-            ZStack { if let art = entry.art ?? item.logo { Artwork(url: art, title: "") } }
-                .frame(maxWidth: .infinity).frame(height: compact ? 260 : 340)
+            ZStack {
+                if !entry.live, let art = entry.art ?? item.logo { Artwork(url: art, title: "") }
+            }
+                .frame(maxWidth: .infinity).frame(height: compact ? 420 : 340)
                 .clipped()
                 .background(LinearGradient(colors: [Theme.accent.opacity(0.18), Theme.background], startPoint: .topTrailing, endPoint: .bottomLeading))
-                .overlay(LinearGradient(colors: [.clear, Theme.background], startPoint: .top, endPoint: .bottom))
-                .overlay(LinearGradient(colors: [Theme.background.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing))
+                .overlay(LinearGradient(colors: [.clear, Theme.background.opacity(compact ? 0.85 : 0.5), Theme.background],
+                                        startPoint: compact ? UnitPoint(x: 0.5, y: 0.25) : .top, endPoint: .bottom))
+                // Beside the picture on a wide page; under it on a phone, where the fade below is enough.
+                .overlay { if !compact { LinearGradient(colors: [Theme.background.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing) } }
+                // A channel's logo, whole and above the fade: filling the banner it would be a blur of one corner.
+                .overlay(alignment: compact ? .center : .trailing) {
+                    if entry.live, let logo = item.logo {
+                        ChannelLogo(url: logo, title: "", inset: 18).frame(width: 200, height: 112)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
+                            .padding(.trailing, compact ? 0 : 60).padding(.bottom, compact ? 60 : 0)
+                    }
+                }
             VStack(alignment: .leading, spacing: 8) {
                 Text("PICK UP WHERE YOU LEFT OFF").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
                 Text(entry.isFilm || entry.live ? item.name : entry.heading).font((compact ? Font.title : .largeTitle).weight(.bold)).lineLimit(2)
@@ -154,6 +162,24 @@ private struct Hero: View {
             }
             .padding(pageInset(compact))
         }
+        .contentShape(Rectangle())
+        .contextMenu { ContinueMenu(entry: entry, open: open) }
+    }
+}
+
+/** What a Continue watching entry offers when held: its page, and leaving the row. */
+private struct ContinueMenu: View {
+    @Environment(AppModel.self) private var app
+    let entry: LastWatched
+    let open: (LastWatched) -> Void
+
+    var body: some View {
+        if entry.pageLabel != nil {
+            Button { open(entry) } label: { Label(entry.isFilm ? "Go to film" : "Go to series", systemImage: entry.isFilm ? "film" : "list.bullet") }
+        }
+        // The app-wide accent would otherwise colour the icon blue beside the red text.
+        Button(role: .destructive) { app.removeFromHistory(entry) } label: { Label("Remove from Continue watching", systemImage: "xmark.circle") }
+            .tint(.red)
     }
 }
 
@@ -247,54 +273,29 @@ private struct ContinueCard: View {
                           subtitle: entry.isFilm ? "Film" : entry.live ? item.group : "\(item.group) · \(item.name)",
                           image: entry.live ? item.logo : (entry.isFilm ? item.logo : item.logo ?? entry.art),
                           fallback: entry.live || entry.isFilm ? nil : entry.art,
+                          logo: entry.live,
                           badge: entry.live ? "Live" : entry.isFilm ? "Film" : entry.newEpisodes == true ? "New episodes" : nil,
                           progress: entry.live ? nil : app.progressOf(item.url).map(\.fraction))
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            if entry.pageLabel != nil {
-                Button { open(entry) } label: { Label(entry.isFilm ? "Go to film" : "Go to series", systemImage: entry.isFilm ? "film" : "list.bullet") }
-            }
-            // The app-wide accent would otherwise colour the icon blue beside the red text.
-            Button(role: .destructive) { app.removeFromHistory(entry) } label: { Label("Remove from Continue watching", systemImage: "xmark.circle") }
-                .tint(.red)
-        }
+        .contextMenu { ContinueMenu(entry: entry, open: open) }
     }
 }
 
-/**
- * A live channel in a row. Providers send either a logo, shown whole on a dark tile, or a wide
- * picture (a banner for the channel), which fills the tile instead of sitting small inside it.
- */
+/** A live channel in a row. */
 struct ChannelTile: View {
-    @Environment(AppModel.self) private var app
     @Environment(\.cardScale) private var scale
     let channel: Channel
-    @State private var image: CGImage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                if let image {
-                    let wide = Double(image.width) / Double(max(image.height, 1)) >= 1.45
-                    Theme.surface
-                    Image(decorative: image, scale: 1).resizable()
-                        .aspectRatio(contentMode: wide ? .fill : .fit)
-                        .padding(wide ? 0 : 18)
-                } else {
-                    Artwork(url: nil, title: channel.name).placeholder
-                }
-            }
-            .frame(width: 200 * scale, height: 112 * scale)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
+            ChannelLogo(url: channel.logo, title: channel.name, inset: 18)
+                .frame(width: 200 * scale, height: 112 * scale)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
             Text(channel.name).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1).frame(width: 200 * scale, alignment: .leading)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(channel.name)
-        .task(id: channel.logo) {
-            guard let url = Artwork.allowed(channel.logo, app) else { return }
-            image = await ArtCache.image(url, providerId: app.activeId)
-        }
     }
 }
 

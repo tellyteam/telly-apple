@@ -243,7 +243,7 @@ private struct EpisodeRow: View {
         .overlay(alignment: .topTrailing) {
             DownloadButton(item: episode, kind: .episode, show: series.name, seriesId: series.id, art: series.cover, compact: true)
                 .buttonStyle(.borderless)
-                .padding(8)
+                .padding(4)
         }
     }
 }

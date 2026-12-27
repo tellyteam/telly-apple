@@ -151,9 +151,8 @@ struct ChannelRow: View {
     let channel: Channel
     var body: some View {
         HStack(spacing: 14) {
-            Artwork(url: channel.logo, title: "", contentMode: .fit)
+            ChannelLogo(url: channel.logo, title: "", inset: 4)
                 .frame(width: 64, height: 40)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 6))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             Text(channel.name).lineLimit(1)
             Spacer()

@@ -60,6 +60,54 @@ enum ArtCache {
         return image
     }
 
+    /** A channel's picture, and what it needs behind it. */
+    struct Logo: @unchecked Sendable {
+        let image: CGImage
+        /** Partly clear: a logo cut out to sit on something, not a picture. */
+        let seeThrough: Bool
+        /** See-through and mostly dark ink: only readable on something light. */
+        let dark: Bool
+
+        init(_ image: CGImage) {
+            self.image = image
+            let side = 32
+            var pixels = [UInt8](repeating: 0, count: side * side * 4)
+            let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+                guard let context = CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+                return true
+            }
+            guard drawn else { (seeThrough, dark) = (false, false); return }
+            var clear = 0, inked = 0, darkInk = 0
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                let alpha = Double(pixels[i + 3])
+                if alpha < 32 { clear += 1; continue }
+                // Edges are part clear: what they'd be at full strength.
+                let light = (0.2126 * Double(pixels[i]) + 0.7152 * Double(pixels[i + 1]) + 0.0722 * Double(pixels[i + 2])) / alpha
+                if alpha > 128 { inked += 1; if light < 0.25 { darkInk += 1 } }
+            }
+            seeThrough = clear * 10 > side * side
+            dark = seeThrough && inked > 0 && darkInk * 2 > inked
+        }
+    }
+
+    private final class LogoBox { let logo: Logo; init(_ logo: Logo) { self.logo = logo } }
+    private static let logos: NSCache<NSURL, LogoBox> = {
+        let c = NSCache<NSURL, LogoBox>()
+        c.countLimit = 300
+        return c
+    }()
+
+    /** [image], with what it needs behind it worked out once, off the main thread. */
+    static func logo(_ url: URL, providerId: String?) async -> Logo? {
+        if let hit = logos.object(forKey: url as NSURL) { return hit.logo }
+        guard let image = await image(url, providerId: providerId) else { return nil }
+        let logo = await Task.detached(priority: .userInitiated) { Logo(image) }.value
+        logos.setObject(LogoBox(logo), forKey: url as NSURL)
+        return logo
+    }
+
     /**
      * Makes a provider's saved artwork exactly [urls]: fetches what's missing, deletes the rest,
      * and drops the folders of providers that are gone. Stops quietly if cancelled.

@@ -10,6 +10,8 @@ enum Theme {
     static let muted = Color(red: 0x98 / 255, green: 0xA4 / 255, blue: 0xB4 / 255)
     /** 4.5:1 or more on the background and on cards, as small text needs; the TV apps' value. */
     static let faint = Color(red: 0x8A / 255, green: 0x96 / 255, blue: 0xA8 / 255)
+    /** Behind a channel's logo drawn in dark ink, which the slate would swallow. */
+    static let logoLight = Color(white: 0.88)
     static let cardRadius: CGFloat = 12
 }
 
@@ -61,6 +63,40 @@ struct Artwork: View {
             .overlay(alignment: .bottomLeading) {
                 Text(title).font(.subheadline.weight(.heavy)).foregroundStyle(.white.opacity(0.85)).lineLimit(3).padding(10)
             }
+    }
+}
+
+/**
+ * A channel's picture, filling the space it's given. Providers send either a logo, shown whole on
+ * a dark tile (a light one if the logo itself is dark), or a wide picture (a banner for the
+ * channel), which fills the tile instead of sitting small inside it.
+ */
+struct ChannelLogo: View {
+    @Environment(AppModel.self) private var app
+    let url: String?
+    let title: String
+    /** The space around a logo. */
+    let inset: CGFloat
+    @State private var logo: ArtCache.Logo?
+
+    var body: some View {
+        ZStack {
+            if let logo {
+                let wide = Double(logo.image.width) / Double(max(logo.image.height, 1)) >= 1.45 && !logo.seeThrough
+                logo.dark ? Theme.logoLight : Theme.surface
+                Color.clear.overlay {
+                    Image(decorative: logo.image, scale: 1).resizable().aspectRatio(contentMode: wide ? .fill : .fit)
+                }
+                .padding(wide ? 0 : inset)
+            } else {
+                Artwork(url: nil, title: title).placeholder
+            }
+        }
+        .clipped()
+        .task(id: url) {
+            guard let url = Artwork.allowed(url, app) else { logo = nil; return }
+            logo = await ArtCache.logo(url, providerId: app.activeId)
+        }
     }
 }
 
@@ -144,6 +180,8 @@ struct LandscapeCard: View {
     let image: String?
     /** Shown when [image] gives no picture. */
     var fallback: String?
+    /** [image] is a channel's logo, shown whole, rather than a picture to fill the card. */
+    var logo = false
     var badge: String?
     var progress: Double?
 
@@ -151,7 +189,9 @@ struct LandscapeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Artwork(url: image, title: title, fallback: fallback)
+            ZStack {
+                if logo { ChannelLogo(url: image, title: title, inset: 24) } else { Artwork(url: image, title: title, fallback: fallback) }
+            }
                 .frame(width: width, height: width * 9 / 16)
                 .overlay(alignment: .topLeading) {
                     if let badge {
