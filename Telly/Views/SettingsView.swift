@@ -54,9 +54,19 @@ struct SettingsView: View {
                     Button("Remove provider", role: .destructive) { confirmRemove = true }
                 }
             }
-            SwiftUI.Section("Playback") {
+            SwiftUI.Section {
                 Toggle("Play the next episode automatically", isOn: $app.settings.autoNext)
                     .onChange(of: app.settings.autoNext) { app.saveSettings() }
+                #if os(iOS)
+                Toggle("Pause when you lock or leave telly", isOn: $app.settings.pauseAway)
+                    .onChange(of: app.settings.pauseAway) { app.saveSettings() }
+                #endif
+            } header: {
+                Text("Playback")
+            } footer: {
+                #if os(iOS)
+                Text("Closing a cover locks your \(Device.name) too. Video in a small window keeps playing until you lock it. With this off, the sound carries on.")
+                #endif
             }
             TellyPlusSection()
             if app.provider?.isXtream == true && Downloads.available && Plus.shared.unlocked { DownloadSettingsSection() }

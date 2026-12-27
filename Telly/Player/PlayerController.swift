@@ -1,11 +1,10 @@
 import AVFoundation
+import AVKit
 import Observation
 #if os(iOS)
-@preconcurrency import MobileVLCKit
 import UIKit
 #else
 import AppKit
-import VLCKit
 #endif
 
 struct Track: Hashable, Identifiable {
@@ -37,13 +36,35 @@ final class PlayerController {
     private(set) var subtitleTrack: String?
     /** A live channel that stopped is being opened again (StallRules). */
     private(set) var reconnecting = false
+    /** The video is in the small window (picture in picture). */
+    private(set) var inWindow = false
+    var canUseWindow: Bool {
+        #if os(iOS)
+        (engine == .vlc || appleExpectsVideo) && error == nil && AVPictureInPictureController.isPictureInPictureSupported()
+        #else
+        false
+        #endif
+    }
     var fill = false { didSet { applyFill() } }
+    /** "Pause when you lock or leave telly" (iPhone and iPad). */
+    @ObservationIgnored var pausesAway = true {
+        didSet {
+            #if os(iOS)
+            // Otherwise iOS pauses Apple's player itself once telly is out of sight.
+            av.audiovisualBackgroundPlaybackPolicy = pausesAway ? .automatic : .continuesIfPossible
+            #endif
+        }
+    }
 
     /** The view the video draws into; hosted by PlayerView. */
     let view = VideoView()
 
     @ObservationIgnored private let av = AVPlayer()
-    @ObservationIgnored private var vlc: VLCMediaPlayer?
+    @ObservationIgnored private var vlc: VLCEngine?
+    #if os(iOS)
+    /** Apple's small window, made with its first stream and kept for the rest. */
+    @ObservationIgnored private var appleWindow: AppleWindow?
+    #endif
     @ObservationIgnored private var ticker: Timer?
     @ObservationIgnored private var url: URL?
     @ObservationIgnored private var allowCleartext = false
@@ -63,6 +84,10 @@ final class PlayerController {
     @ObservationIgnored private var movedAt = Date()
     @ObservationIgnored private var steadySince: Date?
     @ObservationIgnored private var progressMark: Double = 0
+    /** Meant to be playing: false once paused, so a channel that ends while paused isn't started again. */
+    @ObservationIgnored private var wanted = true
+    /** The channel dropped with nothing on screen to show it: opened again on coming back. */
+    @ObservationIgnored private var droppedAway = false
 
     init() {
         av.appliesMediaSelectionCriteriaAutomatically = false
@@ -79,10 +104,17 @@ final class PlayerController {
 
     /** Plays [urlString], starting at [startAt] ms. [live]: a live channel, reconnected if it stops. */
     func load(_ urlString: String, startAt: Double, allowCleartext: Bool, live: Bool) {
-        stopEngines()
+        let next = URL(string: urlString)
+        let onApple = ["m3u8", "mp4", "m4v", "mov", "mp3", "aac", "m4a"].contains(next?.pathExtension.lowercased() ?? "")
+        let playable = next != nil && (next?.scheme != "http" || allowCleartext)
+        let keepsWindow = inWindow && engine == .apple && onApple && playable
+        #if os(iOS)
+        let unseen = Device.inBackground && AwayRules.pauses(.left, setting: pausesAway, inWindow: keepsWindow, castAway: castAway)
+        #endif
+        stopEngines(keepingWindow: keepsWindow)
         resetState()
-        (self.live, reconnects, reconnecting) = (live, 0, false)
-        guard let u = URL(string: urlString) else { error = "This stream's address isn't valid."; return }
+        (self.live, reconnects, reconnecting, wanted, droppedAway) = (live, 0, false, true, false)
+        guard let u = next else { error = "This stream's address isn't valid."; return }
         if u.scheme == "http" && !allowCleartext {
             error = "This stream uses plain HTTP, which is turned off. Allow it in Settings → Your provider."
             return
@@ -92,8 +124,15 @@ final class PlayerController {
         startMs = startAt
         let ext = u.pathExtension.lowercased()
         log("load .\(ext.isEmpty ? "(none)" : ext) from \(u.scheme ?? "?") start=\(Int(startAt / 1000))s")
-        if Self.logging { Task { await Self.probe(u, allowCleartext: allowCleartext) } }
-        if ["m3u8", "mp4", "m4v", "mov", "mp3", "aac", "m4a"].contains(ext) { startApple() } else { startVLC() }
+        if Self.probing { Task { await Self.probe(u, allowCleartext: allowCleartext) } }
+        #if os(iOS)
+        // The next episode, with telly out of sight and no small window for it: it waits.
+        if unseen {
+            engine = onApple ? .apple : .vlc
+            return waitToReturn("telly isn't on screen")
+        }
+        #endif
+        if onApple { startApple() } else { startVLC() }
     }
 
     private func resetState() {
@@ -120,39 +159,43 @@ final class PlayerController {
         }
         av.play()
         view.showsApple = true
+        #if os(iOS)
+        if appleWindow == nil {
+            appleWindow = AppleWindow(layer: view.playerLayer)
+            appleWindow?.changed = { [weak self] on in if self?.engine == .apple { self?.windowChanged(on) } }
+            appleWindow?.hidden = { [weak self] in if Device.inBackground { self?.locked("window hidden") } }
+        }
+        #endif
     }
 
     private func startVLC() {
         guard let url else { return }
         engine = .vlc
-        vlcPlayed = false
         restartStallClock()
         log("engine: VLC")
-        let player = VLCMediaPlayer()
-        player.drawable = view.vlcSurface
-        let media = VLCMedia(url: url)
-        media.addOption(":network-caching=1500")
-        media.addOption(":http-user-agent=\(Device.userAgent)")
-        if startMs > 0 { media.addOption(":start-time=\(Int(startMs / 1000))") }
-        player.media = media
-        vlc = player
+        vlc = VLCEngine(url: url, startMs: startMs, surface: view.vlcSurface)
+        #if os(iOS)
+        vlc?.onPictureInPicture = { [weak self] on in self?.windowChanged(on) }
+        vlc?.onWindowPlay = { [weak self] on in on ? self?.resume() : self?.pause() }
+        vlc?.onWindowHidden = { [weak self] in if Device.inBackground { self?.locked("window hidden") } }
+        #endif
         view.showsApple = false
-        player.play()
         applyFill()
     }
 
-    private func stopEngines() {
-        av.pause()
-        av.replaceCurrentItem(with: nil)
+    /** [keepingWindow]: Apple's player is about to play something else, in the small window it already has. */
+    private func stopEngines(keepingWindow: Bool = false) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
-        if let old = vlc {
-            vlc = nil
-            // Stopped and freed on another thread: VLC's shutdown waits for its video output, which
-            // needs the main thread to take its picture down. Done here, the two can wait on each
-            // other until iOS ends telly for not responding.
-            DispatchQueue.global(qos: .userInitiated).async { old.stop() }
-        }
+        if keepingWindow { return }
+        av.pause()
+        av.replaceCurrentItem(with: nil)
+        vlc?.stop()
+        vlc = nil
+        #if os(iOS)
+        appleWindow?.close()
+        #endif
+        inWindow = false
     }
 
     func shutdown() {
@@ -166,21 +209,100 @@ final class PlayerController {
     func togglePlay() { playing ? pause() : resume() }
 
     func pause() {
+        wanted = false
         if engine == .apple { av.pause() } else { vlc?.pause() }
         playing = false
     }
 
     func resume() {
+        wanted = true
+        if droppedAway { return reopen() }
+        // A channel that ended while paused has nothing left to play: it's opened again.
+        if live, error == nil, engine == .apple ? ended : vlc?.status == .ended { return reopen() }
         if engine == .apple { av.play() } else { vlc?.play() }
         playing = true
     }
+
+    #if os(iOS)
+    /** The small window, from the player's button. */
+    func toggleWindow() {
+        chosenWindow = !inWindow
+        openWindow(!inWindow)
+    }
+
+    private func openWindow(_ on: Bool) {
+        if engine == .vlc { vlc?.pictureInPicture(on) } else if on { appleWindow?.open() } else { appleWindow?.close() }
+    }
+
+    /** Back in telly: a window that opened by itself, on leaving, gives the video back to the player. */
+    func returned() {
+        if droppedAway { return reopen() }
+        if inWindow && !chosenWindow { openWindow(false) }
+    }
+
+    /**
+     * Telly is no longer on screen: left for another app, or the device was locked. The small window
+     * takes a moment to open, so a video that could be in one is given that long first.
+     */
+    func left() {
+        guard pausesAway, wanted, error == nil else { return }
+        Task {
+            var waits = canUseWindow ? 10 : 0
+            while waits > 0, !inWindow, Device.inBackground {
+                try? await Task.sleep(for: .milliseconds(100))
+                waits -= 1
+            }
+            if Device.inBackground { away(.left) }
+        }
+    }
+
+    /**
+     * The device was locked, which hides the small window too. Not only when iOS counts telly as in
+     * the background: with the small window open, it may not yet when it says the device is locking.
+     */
+    func locked(_ sign: String) {
+        log("locked, by: \(sign); app state \(UIApplication.shared.applicationState.rawValue), wanted \(wanted), setting \(pausesAway), window \(inWindow)")
+        away(.locked)
+    }
+
+    private var castAway: Bool { engine == .apple && av.isExternalPlaybackActive }
+
+    private func away(_ event: AwayRules.Event) {
+        guard wanted, AwayRules.pauses(event, setting: pausesAway, inWindow: inWindow, castAway: castAway) else { return }
+        log("paused: \(event == .left ? "left telly" : "locked")")
+        pause()
+    }
+
+    /**
+     * Closed while telly isn't on screen: nothing shows the video any more, so it pauses. That's its
+     * ✕, or a channel that dropped, which is opened again on coming back.
+     */
+    private func windowChanged(_ on: Bool) {
+        inWindow = on
+        if !on { chosenWindow = false }
+        log("small window \(on ? "opened" : "closed")")
+        guard !on, Device.inBackground, wanted else { return }
+        if live && vlc?.status == .ended { waitToReturn("channel dropped") } else { pause() }
+    }
+
+    /**
+     * Opened on coming back to telly, not now: with VLC next and no small window for it. VLC's window
+     * closes with each stream, and iOS won't let telly open another from the background, so playing
+     * now would be sound with no picture.
+     */
+    private func waitToReturn(_ why: String) {
+        log("waiting for telly to be on screen: \(why)")
+        stopEngines()
+        (droppedAway, wanted, playing, buffering, reconnecting) = (true, false, false, false, false)
+    }
+    #endif
 
     func seek(to ms: Double) {
         let target = max(0, duration > 0 ? min(ms, duration - 1000) : ms)
         if engine == .apple {
             av.seek(to: CMTime(value: CMTimeValue(target), timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
         } else {
-            vlc?.time = VLCTime(int: Int32(clamping: Int(target)))
+            vlc?.seek(to: target)
         }
         position = target
         ended = false
@@ -191,8 +313,8 @@ final class PlayerController {
     func selectAudio(_ id: String) {
         if engine == .apple {
             Task { await selectApple(.audible, id) }
-        } else if let i = Int32(id) {
-            vlc?.currentAudioTrackIndex = i
+        } else {
+            vlc?.selectAudio(id)
         }
         audioTrack = id
     }
@@ -201,7 +323,7 @@ final class PlayerController {
         if engine == .apple {
             Task { await selectApple(.legible, id) }
         } else {
-            vlc?.currentVideoSubTitleIndex = id.flatMap(Int32.init) ?? -1
+            vlc?.selectSubtitle(id)
         }
         subtitleTrack = id
     }
@@ -214,13 +336,8 @@ final class PlayerController {
     private func applyFill() {
         if engine == .apple {
             view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
-        } else if let vlc {
-            let size = view.bounds.size
-            if fill, size.width > 0, size.height > 0 {
-                vlc.videoCropGeometry = strdup("\(Int(size.width)):\(Int(size.height))")
-            } else {
-                vlc.videoCropGeometry = nil
-            }
+        } else {
+            vlc?.fill(fill)
         }
     }
 
@@ -250,7 +367,7 @@ final class PlayerController {
         }
         // Paused, by the viewer or by iOS for a call, isn't a stall.
         if moved || (!meantToPlay && !streamEnded) { movedAt = now }
-        guard error == nil else { return }
+        guard error == nil, wanted else { return }
         switch StallRules.action(live: live, played: playedThisStream, stalledMs: now.timeIntervalSince(movedAt) * 1000,
                                  ended: streamEnded, reconnects: reconnects) {
         case .wait: break
@@ -269,26 +386,31 @@ final class PlayerController {
         return (position, av.timeControlStatus != .paused, ended)
     }
 
-    /**
-     * The same for VLC. Its clock alone isn't trusted to move on for every live stream, so frames and
-     * sound decoded count too. It reports a stream the provider closes as ended, or as stopped.
-     */
+    /** The same for VLC, by what it has decoded. It reports a stream the provider closes as ended. */
     private func vlcProgress() -> (Double, Bool, Bool) {
         guard let vlc else { return (progressMark, false, false) }
-        let decoded = vlc.media.map { Double($0.statistics.decodedVideo) + Double($0.statistics.decodedAudio) } ?? 0
-        let meantToPlay = ![.paused, .stopped, .ended, .error].contains(vlc.state)
-        return (position + decoded, meantToPlay, vlc.state == .ended || (vlc.state == .stopped && vlcPlayed))
+        let status = vlc.status
+        return (vlc.progressMark, ![.paused, .stopped, .ended, .failed].contains(status), status == .ended)
     }
 
     /** The same channel again, on the same player, counting reconnections in a row. */
     private func reconnect(ended: Bool) {
         reconnects += 1
         log("live stream \(ended ? "ended" : "stalled"); reconnecting (\(reconnects) of \(StallRules.maxReconnects))")
+        #if os(iOS)
+        if inWindow && Device.inBackground && engine == .vlc { return waitToReturn("channel dropped") }
+        #endif
+        reopen()
+    }
+
+    /** Opens the channel again, or a film where it had got to, with the engine it was on. */
+    private func reopen() {
+        (wanted, droppedAway) = (true, false)
+        startMs = live ? 0 : position > 0 ? position : startMs
         let onVLC = engine == .vlc
-        stopEngines()
+        stopEngines(keepingWindow: inWindow && !onVLC)
         resetState()
-        reconnecting = true
-        startMs = 0
+        reconnecting = live
         if onVLC { startVLC() } else { startApple() }
     }
 
@@ -297,9 +419,7 @@ final class PlayerController {
         if item.status == .failed {
             log("Apple failed: \(item.error.map { ($0 as NSError).domain + " " + String(($0 as NSError).code) + " " + $0.localizedDescription } ?? "no error"); trying VLC")
             // Apple's player can't open it: VLC usually can.
-            startMs = position > 0 ? position : startMs
-            startVLC()
-            return
+            return fallBackToVLC()
         }
         let d = item.duration.seconds
         duration = d.isFinite ? d * 1000 : 0
@@ -307,6 +427,8 @@ final class PlayerController {
         if t.isFinite { position = t * 1000 }
         playing = av.timeControlStatus == .playing || av.rate > 0
         buffering = av.timeControlStatus == .waitingToPlayAtSpecifiedRate || item.status == .unknown
+        // The small window's own buttons work Apple's player directly.
+        if inWindow, !ended { wanted = av.timeControlStatus != .paused }
         if item.status == .readyToPlay && audioTracks.isEmpty { Task { await loadAppleTracks(item) } }
         // Apple opened the stream and is playing sound, but shows no picture: a video codec it can't
         // display (UHD channels are usually HEVC in MPEG-TS, which AVFoundation won't render even as
@@ -314,14 +436,24 @@ final class PlayerController {
         if appleExpectsVideo, item.status == .readyToPlay, av.timeControlStatus == .playing,
            item.presentationSize == .zero, Date().timeIntervalSince(appleStartedAt) > 3 {
             log("Apple plays audio but no picture after 3s; trying VLC")
-            startMs = position > 0 ? position : startMs
-            // Apple is still playing the audio here (unlike the failed case above): silence it before
-            // VLC starts the same stream, or both engines play sound at once.
-            av.replaceCurrentItem(with: nil)
-            if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-            endObserver = nil
-            startVLC()
+            fallBackToVLC()
         }
+    }
+
+    private func fallBackToVLC() {
+        startMs = position > 0 ? position : startMs
+        #if os(iOS)
+        let unseen = inWindow && Device.inBackground
+        #endif
+        // Apple may still be playing the sound: silenced before VLC starts the same stream, or both play at once.
+        stopEngines()
+        #if os(iOS)
+        if unseen {
+            engine = .vlc
+            return waitToReturn("Apple's player gave up")
+        }
+        #endif
+        startVLC()
     }
 
     private func loadAppleTracks(_ item: AVPlayerItem) async {
@@ -339,39 +471,32 @@ final class PlayerController {
 
     private func tickVLC() {
         guard let vlc else { return }
-        if vlc.state != lastState {
-            lastState = vlc.state
-            log("VLC state \(VLCMediaPlayerStateToString(vlc.state)) playing=\(vlc.isPlaying)")
+        let status = vlc.status
+        if status != lastStatus {
+            lastStatus = status
+            log("VLC \(status.rawValue) playing=\(vlc.isPlaying)")
+            #if os(iOS)
+            if status == .playing { log("picture \(vlc.shape)") }
+            vlc.refreshWindow()
+            #endif
         }
-        position = Double(vlc.time.intValue)
-        duration = Double(vlc.media?.length.intValue ?? 0)
+        // Once stopped, VLC may no longer know these: the end keeps the last ones.
+        if status != .ended { (position, duration) = (vlc.position, vlc.duration) }
         playing = vlc.isPlaying
-        if vlc.isPlaying { vlcPlayed = true }
-        switch vlc.state {
-        case .error:
-            failed()
-        case .stopped where !vlcPlayed && error == nil:
-            // VLC gives up on a refused stream by stopping before it ever plays.
-            failed()
-        case .ended:
-            ended = true
-        case .buffering, .opening:
-            buffering = !vlc.isPlaying
-        default:
-            buffering = false
+        switch status {
+        case .failed, .stopped: if error == nil { failed() }
+        case .ended: (ended, buffering) = (true, false)
+        case .opening, .buffering: buffering = true
+        case .playing, .paused: buffering = false
         }
         if vlc.isPlaying {
-            let names = vlc.audioTrackNames as? [String] ?? []
-            let ids = (vlc.audioTrackIndexes as? [NSNumber] ?? []).map { "\($0.intValue)" }
-            let tracks = zip(ids, names).filter { $0.0 != "-1" }.map { Track(id: $0.0, name: $0.1) }
-            if tracks != audioTracks { audioTracks = tracks; audioTrack = "\(vlc.currentAudioTrackIndex)" }
-            let subNames = vlc.videoSubTitlesNames as? [String] ?? []
-            let subIds = (vlc.videoSubTitlesIndexes as? [NSNumber] ?? []).map { "\($0.intValue)" }
-            let subs = zip(subIds, subNames).filter { $0.0 != "-1" }.map { Track(id: $0.0, name: $0.1) }
+            let tracks = vlc.audioTracks
+            if tracks != audioTracks { audioTracks = tracks; audioTrack = vlc.audioTrack }
+            let subs = vlc.subtitleTracks
             if subs != subtitleTracks { subtitleTracks = subs }
             if !subtitlesSettled {
                 // Subtitles start off, even when a file marks a track as default.
-                vlc.currentVideoSubTitleIndex = -1
+                vlc.selectSubtitle(nil)
                 subtitlesSettled = true
             }
             logStats(vlc)
@@ -379,16 +504,18 @@ final class PlayerController {
     }
 
     /** Troubleshooting (TELLY_PLAYER_LOG): pictures shown and lost, every 5 s. Never the address. */
-    private func logStats(_ vlc: VLCMediaPlayer) {
-        guard Self.logging, let stats = vlc.media?.statistics, Date().timeIntervalSince(lastLog) >= 5 else { return }
+    private func logStats(_ vlc: VLCEngine) {
+        guard Self.logging, Date().timeIntervalSince(lastLog) >= 5 else { return }
         lastLog = Date()
-        let line = "player: \(Int(position / 1000))s shown=\(stats.displayedPictures) lost=\(stats.lostPictures) audio lost=\(stats.lostAudioBuffers) \(Int(stats.inputBitrate * 8000)) kbit/s\n"
+        let n = vlc.counts
+        let line = "player: \(Self.clock()) \(Int(position / 1000))s shown=\(n.shown) lost=\(n.lost) audio lost=\(n.audioLost) \(n.kbits) kbit/s\n"
         FileHandle.standardError.write(Data(line.utf8))
     }
 
     @ObservationIgnored private var lastLog = Date.distantPast
-    @ObservationIgnored private var lastState: VLCMediaPlayerState?
-    @ObservationIgnored private var vlcPlayed = false
+    @ObservationIgnored private var lastStatus: VLCStatus?
+    /** The window was opened with the player's button, so it stays while telly is on screen. */
+    @ObservationIgnored private var chosenWindow = false
     @ObservationIgnored private var explaining = false
 
     /** Neither engine could play it: says why, from how the provider answers for the stream. */
@@ -455,9 +582,13 @@ final class PlayerController {
     /** Troubleshooting (TELLY_PLAYER_LOG): what the player does. Never the address (it holds the login). */
     private func log(_ line: String) {
         guard Self.logging else { return }
-        FileHandle.standardError.write(Data("player: \(line)\n".utf8))
+        FileHandle.standardError.write(Data("player: \(Self.clock()) \(line)\n".utf8))
     }
+    /** The device's own time: over a cable, lines can arrive many seconds late. */
+    private static func clock() -> String { Date().formatted(.verbatim("\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)", timeZone: .current, calendar: .current)) }
     private static let logging = ProcessInfo.processInfo.environment["TELLY_PLAYER_LOG"] != nil
+    /** TELLY_PLAYER_LOG=quiet leaves the probes out: they can use up a provider's only connection. */
+    private static let probing = logging && ProcessInfo.processInfo.environment["TELLY_PLAYER_LOG"] != "quiet"
 }
 
 #if os(iOS)

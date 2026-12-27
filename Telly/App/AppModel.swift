@@ -16,6 +16,18 @@ struct PlayRequest: Identifiable, Hashable {
 
 struct Settings: Codable, Equatable {
     var autoNext = true
+    /** iPhone and iPad: a video pauses when the device is locked, or telly is left without the small window (AwayRules). */
+    var pauseAway = true
+}
+
+extension Settings {
+    /** A setting added since the file was saved takes its default, and the others keep what was chosen. */
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        autoNext = try saved.decodeIfPresent(Bool.self, forKey: .autoNext) ?? autoNext
+        pauseAway = try saved.decodeIfPresent(Bool.self, forKey: .pauseAway) ?? pauseAway
+    }
 }
 
 struct Meta: Codable, Equatable {

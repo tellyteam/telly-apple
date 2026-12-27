@@ -26,7 +26,7 @@ if [ -n "${ASC_KEY_PATH:-}" ]; then
   auth="-authenticationKeyPath $ASC_KEY_PATH -authenticationKeyID ${ASC_KEY_ID:?} -authenticationKeyIssuerID ${ASC_ISSUER_ID:?}"
 fi
 
-test -d Vendor/MobileVLCKit.xcframework || sh scripts/fetch-vendor.sh
+test -d Vendor/VLCKit4/VLCKit.xcframework || sh scripts/fetch-vendor.sh
 sh scripts/plus.sh "$plus"
 
 # shellcheck disable=SC2086

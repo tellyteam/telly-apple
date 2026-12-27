@@ -30,7 +30,7 @@ telly is also on [Android TV and Fire TV](https://github.com/tellyteam/telly-and
 You need Xcode 26 or later.
 
 ```bash
-scripts/fetch-vendor.sh   # VLCKit (iPad and Mac, LGPL-2.1) and Sparkle (Mac updates, MIT), checked against their published checksums
+scripts/fetch-vendor.sh   # VLCKit (4 beta for iPhone and iPad, 3 for Mac, LGPL-2.1) and Sparkle (Mac updates, MIT), checked against their published checksums
 open Telly.xcodeproj
 ```
 

@@ -3,6 +3,7 @@ import SwiftUI
 /** Full-screen playback with touch controls that hide after a few seconds. */
 struct PlayerView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var phase
     let request: PlayRequest
 
     @State private var player = PlayerController()
@@ -46,7 +47,8 @@ struct PlayerView: View {
                 .onTapGesture(count: 2) { toggleFullScreen() }
                 #endif
                 .onTapGesture { toggleControls() }
-            if player.buffering && player.error == nil {
+            // Not behind the small window: there it would sit over the system's note that the video is in it.
+            if player.buffering && player.error == nil && !player.inWindow {
                 ProgressView().controlSize(.large).tint(.white)
                 if player.reconnecting {
                     Text("Reconnecting to \(item.name)…").font(.callout).lineLimit(1)
@@ -89,6 +91,7 @@ struct PlayerView: View {
         #endif
         .onAppear {
             index = request.index
+            player.pausesAway = app.settings.pauseAway
             Device.keepAwake(true)
             Device.watchingOrientation(true)
             #if os(macOS)
@@ -105,6 +108,23 @@ struct PlayerView: View {
             NowPlaying.shared.end()
             player.shutdown()
         }
+        #if os(iOS)
+        .onChange(of: phase) { _, now in
+            guard now == .active else { return }
+            player.returned()
+            // Paused while away: it says so, with Play in reach.
+            if !player.playing { controlsVisible = true }
+        }
+        // Saved at once: once the device is locked, telly's files can't be written.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            save()
+            player.left()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            save()
+            player.locked("files locked")
+        }
+        #endif
         .onChange(of: player.position) { tick() }
         .onChange(of: player.playing) { updateNowPlaying() }
         .onChange(of: player.ended) { _, ended in if ended { finished() } }
@@ -122,6 +142,15 @@ struct PlayerView: View {
                     Text(subtitleText).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 Spacer()
+                #if os(iOS)
+                if player.canUseWindow {
+                    Button { player.toggleWindow() } label: {
+                        Image(systemName: "pip.enter").font(.title2).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Play in a small window")
+                }
+                #endif
                 menu
             }
             .padding(.horizontal, 24).padding(.top, 18)

@@ -7,8 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		7E1100000000000000000001 /* MobileVLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7E1000000000000000000010 /* MobileVLCKit.xcframework */; };
-		7E1100000000000000000002 /* MobileVLCKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 7E1000000000000000000010 /* MobileVLCKit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		7E1100000000000000000001 /* VLCKit4/VLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7E1000000000000000000010 /* VLCKit4/VLCKit.xcframework */; };
+		7E1100000000000000000002 /* VLCKit4/VLCKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 7E1000000000000000000010 /* VLCKit4/VLCKit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		7E1100000000000000000003 /* VLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7E1000000000000000000012 /* VLCKit.xcframework */; };
 		7E1100000000000000000004 /* VLCKit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 7E1000000000000000000012 /* VLCKit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		7E1100000000000000000005 /* Sparkle.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7E1000000000000000000014 /* Sparkle.framework */; };
@@ -32,7 +32,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
-				7E1100000000000000000002 /* MobileVLCKit.xcframework in Embed Frameworks */,
+				7E1100000000000000000002 /* VLCKit4/VLCKit.xcframework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -54,7 +54,7 @@
 /* Begin PBXFileReference section */
 		7E1000000000000000000001 /* Telly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Telly.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7E1000000000000000000002 /* TellyTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TellyTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		7E1000000000000000000010 /* MobileVLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = MobileVLCKit.xcframework; sourceTree = "<group>"; };
+		7E1000000000000000000010 /* VLCKit4/VLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = "VLCKit 4 (iOS)"; path = VLCKit4/VLCKit.xcframework; sourceTree = "<group>"; };
 		7E1000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7E1000000000000000000003 /* telly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = telly.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7E1000000000000000000012 /* VLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = VLCKit.xcframework; sourceTree = "<group>"; };
@@ -80,7 +80,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				7E1100000000000000000001 /* MobileVLCKit.xcframework in Frameworks */,
+				7E1100000000000000000001 /* VLCKit4/VLCKit.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -136,7 +136,7 @@
 		7E1600000000000000000004 /* Vendor */ = {
 			isa = PBXGroup;
 			children = (
-				7E1000000000000000000010 /* MobileVLCKit.xcframework */,
+				7E1000000000000000000010 /* VLCKit4/VLCKit.xcframework */,
 				7E1000000000000000000012 /* VLCKit.xcframework */,
 				7E1000000000000000000014 /* Sparkle.framework */,
 			);
