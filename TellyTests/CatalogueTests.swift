@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageIO
 import XCTest
 @testable import Telly
 
@@ -63,5 +64,37 @@ final class CatalogueTests: XCTestCase {
         XCTAssertFalse(logo(ink: 1, clear: true).dark, "white ink reads on the slate")
         XCTAssertFalse(logo(ink: 0, clear: false).dark, "a dark picture has its own background")
         XCTAssertFalse(logo(ink: 0, clear: false).seeThrough)
+    }
+
+    func testPicturesAreReadAtTheSizeShown() throws {
+        func png(_ w: Int, _ h: Int) throws -> Data {
+            let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.fill(CGRect(x: 0, y: 0, width: w / 2, height: h / 2))
+            let data = NSMutableData()
+            let to = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(to, c.makeImage()!, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(to))
+            return data as Data
+        }
+        // A phone's poster: 117 x 175.5 points at 3x.
+        let card = ArtCache.Space(CGSize(width: 117, height: 175.5), scale: 3)
+        XCTAssertEqual(card, ArtCache.Space(CGSize(width: 104, height: 156), scale: 3), "cards of nearly the same size share a copy")
+
+        let poster = try XCTUnwrap(ArtCache.decode(png(2000, 3000), for: card))
+        XCTAssertEqual([poster.image.width, poster.image.height], [384, 576])
+        XCTAssertTrue(poster.fills(card))
+        XCTAssertFalse(poster.fills(.init(CGSize(width: 402, height: 230), scale: 3)), "a page's backdrop needs it larger")
+
+        let wide = try XCTUnwrap(ArtCache.decode(png(1920, 1080), for: card))
+        XCTAssertEqual([wide.image.width, wide.image.height], [1024, 576], "covers the card, though its sides are cut off")
+
+        let small = try XCTUnwrap(ArtCache.decode(png(100, 150), for: card))
+        XCTAssertEqual(small.image.width, 100, "never enlarged")
+        XCTAssertTrue(small.fills(card), "and not fetched again for more")
+
+        let logo = try XCTUnwrap(ArtCache.decode(png(1200, 1200), for: .logo))
+        XCTAssertTrue(ArtCache.Logo(logo.image).seeThrough, "clear parts stay clear")
+        XCTAssertNil(ArtCache.decode(Data("not a picture".utf8), for: card))
     }
 }

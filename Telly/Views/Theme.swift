@@ -23,28 +23,52 @@ extension View {
 /** Artwork from the provider, respecting its "allow plain HTTP" setting. Falls back to a titled tile. */
 struct Artwork: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.displayScale) private var scale
     let url: String?
     let title: String
     var contentMode: ContentMode = .fill
     /** Shown when [url] gives no picture (missing, empty or broken). */
     var fallback: String? = nil
+    /**
+     * A new [url] is a better picture of the same thing (a page's backdrop, after its poster): the
+     * old one stays until it's here. Otherwise the tile shows, never another title's picture.
+     */
+    var improves = false
     @State private var image: CGImage?
+    /** The addresses [image] came from. */
+    @State private var source: [URL] = []
+
+    private struct Request: Equatable { let urls: [URL]; let space: ArtCache.Space }
 
     var body: some View {
+        let urls = [url, fallback].compactMap { Artwork.allowed($0, app) }
         // Exactly the space it's given: a filled image would otherwise spill outside its frame.
-        Color.clear.overlay {
-            // The titled tile only until the image arrives, never behind it.
-            if let image { Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: contentMode).transition(.opacity) } else { placeholder }
-        }
-        .clipped()
-        .task(id: [url, fallback].compactMap { Artwork.allowed($0, app) }) {
-            image = nil
-            var loaded: CGImage?
-            for candidate in [url, fallback] {
-                guard loaded == nil, let allowed = Artwork.allowed(candidate, app) else { continue }
-                loaded = await ArtCache.image(allowed, providerId: app.activeId)
+        GeometryReader { g in
+            // One already in memory is there from the first frame, with no tile and no fade.
+            let ready = urls.first.flatMap(ArtCache.ready)
+            let shown = ready ?? (improves || source == urls ? image : nil)
+            Color.clear.overlay {
+                // The titled tile only until the image arrives, never behind it.
+                if let shown {
+                    Image(decorative: shown, scale: 1).resizable().aspectRatio(contentMode: contentMode)
+                        .transition(.opacity).id(ready == nil ? source : urls)
+                } else { placeholder }
             }
-            withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+            .clipped()
+            .task(id: Request(urls: urls, space: .init(g.size, scale: scale))) {
+                // Not laid out yet.
+                guard g.size.width > 0, g.size.height > 0 else { return }
+                let had = ready != nil || (source == urls && image != nil)
+                // Kept from the start, so a better one that comes straight away has it to follow.
+                if let ready { image = ready; source = urls }
+                var loaded: CGImage?
+                for candidate in urls where loaded == nil {
+                    loaded = await ArtCache.image(candidate, providerId: app.activeId, for: .init(g.size, scale: scale))
+                }
+                guard !Task.isCancelled, loaded != nil || !improves else { return }
+                // Only a picture that wasn't there fades in, not a sharper copy of one that was.
+                withAnimation(had ? nil : .easeOut(duration: 0.2)) { image = loaded; source = urls }
+            }
         }
     }
 
@@ -80,8 +104,10 @@ struct ChannelLogo: View {
     @State private var logo: ArtCache.Logo?
 
     var body: some View {
+        let allowed = Artwork.allowed(url, app)
+        let shown = allowed.flatMap(ArtCache.readyLogo) ?? logo
         ZStack {
-            if let logo {
+            if let logo = shown {
                 let wide = Double(logo.image.width) / Double(max(logo.image.height, 1)) >= 1.45 && !logo.seeThrough
                 logo.dark ? Theme.logoLight : Theme.surface
                 Color.clear.overlay {
@@ -94,8 +120,11 @@ struct ChannelLogo: View {
         }
         .clipped()
         .task(id: url) {
-            guard let url = Artwork.allowed(url, app) else { logo = nil; return }
-            logo = await ArtCache.logo(url, providerId: app.activeId)
+            guard let allowed else { logo = nil; return }
+            if shown == nil {
+                let loaded = await ArtCache.logo(allowed, providerId: app.activeId)
+                withAnimation(.easeOut(duration: 0.2)) { logo = loaded }
+            } else { logo = shown }
         }
     }
 }

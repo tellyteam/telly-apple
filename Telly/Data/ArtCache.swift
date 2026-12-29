@@ -17,47 +17,118 @@ enum ArtCache {
         return dir.appendingPathComponent(providerId, isDirectory: true).appendingPathComponent(name)
     }
 
-    /** Decoded images, so scrolling back past a card doesn't decode it again. */
-    private static let memory: NSCache<NSURL, CGImage> = {
-        let c = NSCache<NSURL, CGImage>()
-        c.countLimit = 300
-        return c
-    }()
+    /**
+     * The space a picture has to fill, in pixels, rounded up so that cards of nearly the same size
+     * share one copy.
+     */
+    struct Space: Hashable, Sendable {
+        let width: Int, height: Int
 
-    private static func decode(_ data: Data) -> CGImage? {
-        if let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-            return image
+        init(_ size: CGSize, scale: CGFloat) {
+            func up(_ points: CGFloat) -> Int { max(1, Int((points * scale / 192).rounded(.up))) * 192 }
+            (width, height) = (up(size.width), up(size.height))
         }
-        // What ImageIO can't read (an SVG, say), the system's own image type sometimes can.
-        #if os(iOS)
-        return UIImage(data: data)?.cgImage
-        #else
-        return NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        #endif
+
+        /** Channel logos: one size for every place they're shown. */
+        static let logo = Space(CGSize(width: 576, height: 384), scale: 1)
+    }
+
+    /** A decoded picture, no larger than it was needed. */
+    final class Picture: @unchecked Sendable {
+        let image: CGImage
+        /** As large as the provider sent it: there's no more detail to be had. */
+        let whole: Bool
+
+        init(_ image: CGImage, whole: Bool) { self.image = image; self.whole = whole }
+
+        /** Sharp in [space]. */
+        func fills(_ space: Space) -> Bool { whole || (image.width >= space.width - 1 && image.height >= space.height - 1) }
     }
 
     /**
-     * The saved copy if there is one, otherwise from the network. A failed fetch is tried twice
-     * more: on a first launch the logos race the whole catalogue's download, and a card that gave
-     * up kept its placeholder until its page was opened again.
+     * Decoded pictures, so scrolling back past a card shows it at once: one for each address, at
+     * the largest size asked for so far.
      */
-    static func image(_ url: URL, providerId: String?) async -> CGImage? {
-        if let hit = memory.object(forKey: url as NSURL) { return hit }
+    private static let memory: NSCache<NSURL, Picture> = {
+        let c = NSCache<NSURL, Picture>()
+        c.totalCostLimit = 128 << 20
+        return c
+    }()
+
+    /** Pictures as they came, for when a page shows one larger than its card did. */
+    private static let files: NSCache<NSURL, NSData> = {
+        let c = NSCache<NSURL, NSData>()
+        c.totalCostLimit = 24 << 20
+        return c
+    }()
+
+    /**
+     * Reads a picture at the size it's shown, here and now: left to itself, the system reads the
+     * whole thing on the main thread as it's first drawn, in the middle of a scroll.
+     */
+    static func decode(_ data: Data, for space: Space) -> Picture? {
+        if let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let w = (facts[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue, let h = (facts[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, w > 0, h > 0 {
+            // A photo can be stored on its side.
+            let turned = ((facts[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) > 4
+            // Filling the space, so its shorter side is what has to be long enough. Never enlarged.
+            let shrink = min(1, max(Double(space.width) / (turned ? h : w), Double(space.height) / (turned ? w : h)))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int((max(w, h) * shrink).rounded(.up)),
+            ]
+            if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) { return Picture(image, whole: shrink == 1) }
+            if let image = CGImageSourceCreateImageAtIndex(source, 0, nil) { return Picture(image, whole: true) }
+        }
+        // What ImageIO can't read (an SVG, say), the system's own image type sometimes can.
+        #if os(iOS)
+        let image = UIImage(data: data)?.cgImage
+        #else
+        let image = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #endif
+        return image.map { Picture($0, whole: true) }
+    }
+
+    /** What's in memory for [url], if anything: perhaps smaller than it's about to be shown. */
+    static func ready(_ url: URL) -> CGImage? { memory.object(forKey: url as NSURL)?.image }
+
+    /**
+     * The saved copy if there is one, otherwise from the network, large enough for [space]. A
+     * failed fetch is tried twice more: on a first launch the logos race the whole catalogue's
+     * download, and a card that gave up kept its placeholder until its page was opened again.
+     */
+    static func image(_ url: URL, providerId: String?, for space: Space) async -> CGImage? {
+        let key = url as NSURL
+        let held = memory.object(forKey: key)
+        if let held, held.fills(space) { return held.image }
         let saved = providerId.map { file(url, $0) }
-        let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-            if let saved, let data = try? Data(contentsOf: saved), let image = decode(data) { return image }
+        let picture = await Task.detached(priority: .userInitiated) { () -> Picture? in
+            if let data = files.object(forKey: key), let picture = decode(data as Data, for: space) { return picture }
+            if let saved, let data = try? Data(contentsOf: saved), let picture = decode(data, for: space) { return picture }
             for wait in [0, 2, 5] {
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 guard let (data, response) = try? await URLSession.shared.data(from: url) else { continue }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 200
-                if status == 200 { return decode(data) }
+                if status == 200 {
+                    guard let picture = decode(data, for: space) else { return nil }
+                    // Nothing larger will be wanted of one that's whole already.
+                    if !picture.whole { files.setObject(data as NSData, forKey: key, cost: data.count) }
+                    return picture
+                }
                 // Missing or refused won't change on a retry; a busy server might.
                 if status < 500 && status != 429 { return nil }
             }
             return nil
         }.value
-        if let image { memory.setObject(image, forKey: url as NSURL) }
-        return image
+        // Couldn't be had larger: the smaller one still beats a placeholder.
+        guard let picture else { return held?.image }
+        // Two sizes can be on their way at once: the larger is the one to keep.
+        if let now = memory.object(forKey: key), now.image.width > picture.image.width { return now.image }
+        memory.setObject(picture, forKey: key, cost: picture.image.bytesPerRow * picture.image.height)
+        return picture.image
     }
 
     /** A channel's picture, and what it needs behind it. */
@@ -99,10 +170,13 @@ enum ArtCache {
         return c
     }()
 
+    /** The logo at [url], if it's in memory. */
+    static func readyLogo(_ url: URL) -> Logo? { logos.object(forKey: url as NSURL)?.logo }
+
     /** [image], with what it needs behind it worked out once, off the main thread. */
     static func logo(_ url: URL, providerId: String?) async -> Logo? {
         if let hit = logos.object(forKey: url as NSURL) { return hit.logo }
-        guard let image = await image(url, providerId: providerId) else { return nil }
+        guard let image = await image(url, providerId: providerId, for: .logo) else { return nil }
         let logo = await Task.detached(priority: .userInitiated) { Logo(image) }.value
         logos.setObject(LogoBox(logo), forKey: url as NSURL)
         return logo
@@ -129,7 +203,7 @@ enum ArtCache {
             for (name, url) in wanted where !fm.fileExists(atPath: folder.appendingPathComponent(name).path) {
                 if Task.isCancelled { return }
                 guard let (data, response) = try? await URLSession.shared.data(from: url),
-                      (response as? HTTPURLResponse)?.statusCode ?? 200 == 200, decode(data) != nil else { continue }
+                      (response as? HTTPURLResponse)?.statusCode ?? 200 == 200, decode(data, for: .logo) != nil else { continue }
                 try? data.write(to: folder.appendingPathComponent(name), options: [.atomic, Device.fileProtection])
             }
         }.value

@@ -11,7 +11,7 @@ struct FilmDetailView: View {
         let resumable = Playback.resumePosition(p) > 0
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Artwork(url: details?.backdrop ?? film.logo, title: "")
+                Artwork(url: details?.backdrop ?? film.logo, title: "", improves: true)
                     .frame(height: compact ? 230 : 320)
                     .clipped()
                     .overlay(LinearGradient(colors: [.clear, Theme.background], startPoint: .center, endPoint: .bottom))
@@ -55,7 +55,10 @@ struct FilmDetailView: View {
     private func load() async {
         guard let p = app.provider else { return }
         if let cached = try? await Repo.filmDetails(p, film, .cache) { details = cached }
-        if let fresh = try? await Repo.filmDetails(p, film, .network) { details = fresh }
+        if let fresh = try? await Repo.filmDetails(p, film, .network) {
+            // Fades in when there was nothing here; the same details again just take their place.
+            withAnimation(details == nil ? .easeOut(duration: 0.2) : nil) { details = fresh }
+        }
     }
 }
 
@@ -74,7 +77,7 @@ struct SeriesDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Artwork(url: data?.details.backdrop ?? series.cover, title: "")
+                Artwork(url: data?.details.backdrop ?? series.cover, title: "", improves: true)
                     .frame(height: compact ? 230 : 300)
                     .clipped()
                     .overlay(LinearGradient(colors: [.clear, Theme.background], startPoint: .center, endPoint: .bottom))
@@ -193,7 +196,8 @@ struct SeriesDetailView: View {
         if let cached = try? await Repo.seriesData(p, series, .cache) { apply(cached) }
         do {
             if let fresh = try await Repo.seriesData(p, series, .network) {
-                apply(fresh)
+                // Fades in when there was nothing here; the same episodes again just take their place.
+                withAnimation(data == nil ? .easeOut(duration: 0.2) : nil) { apply(fresh) }
                 await app.seriesPageFetched(series, fresh)
             }
         } catch {
