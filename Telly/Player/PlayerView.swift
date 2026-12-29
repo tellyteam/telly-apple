@@ -71,7 +71,11 @@ struct PlayerView: View {
         // Overlays rather than ZStack siblings, so they always sit above the video's UIKit layer.
         .overlay { if controlsVisible { controls.transition(.opacity) } }
         // The small prompt stays out of the way: not while the controls show.
-        .overlay { if let n = nextCountdown, hasNext, !controlsVisible { nextPrompt(n) } }
+        .overlay {
+            let prompt = hasNext && !controlsVisible ? nextCountdown : nil
+            ZStack { if let prompt { nextPrompt(prompt).transition(.opacity) } }
+                .animation(.easeOut(duration: 0.2), value: prompt != nil)
+        }
         .overlay(alignment: .top) {
             if let endNote, controlsVisible {
                 Text(endNote).font(.callout).padding(.horizontal, 14).padding(.vertical, 8)
@@ -222,8 +226,13 @@ struct PlayerView: View {
         Button(action: action) {
             // Sizes follow the reader's text size (Dynamic Type), from these at the default.
             Image(systemName: icon).font(.system(size: (big ? 44 : 30) * controlScale, weight: .semibold))
+                // Play turns into pause, quickly: it's pressed often.
+                .contentTransition(.symbolEffect(.replace, options: .speed(2.5)))
+                .animation(.easeOut(duration: 0.15), value: icon)
                 .frame(width: (big ? 96 : 72) * controlScale, height: (big ? 96 : 72) * controlScale)
                 .background(.black.opacity(0.35), in: Circle())
+                // Moves as one: changing just as the screen turns, the symbol would trail its circle.
+                .geometryGroup()
         }
         // Plain: a Mac otherwise draws its own square bezel around the round button.
         .buttonStyle(.plain)
@@ -384,7 +393,7 @@ struct PlayerView: View {
             return
         }
         if index + 1 < request.items.count && !hasNext { endNote = "The next episode isn't downloaded, and there's no connection." }
-        controlsVisible = true
+        withAnimation(.easeOut(duration: 0.2)) { controlsVisible = true }
     }
 
     private func advance(markWatched: Bool) {

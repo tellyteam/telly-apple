@@ -93,6 +93,7 @@ struct HomeView: View {
                     RefreshIcon()
                     if app.downloadsShown { DownloadsIcon() }
                 }
+                .glassGroup()
                 .padding(.top, 10)
                 .padding(.trailing, pageInset(compact))
             }
@@ -240,6 +241,15 @@ private struct DownloadsIcon: View {
 }
 
 extension View {
+    /** Buttons made with tabBarDisc side by side: drawn together, which is less work, and kept apart. */
+    @ViewBuilder fileprivate func glassGroup() -> some View {
+        #if os(iOS)
+        if #available(iOS 26, *) { GlassEffectContainer(spacing: 0) { self } } else { self }
+        #else
+        self
+        #endif
+    }
+
     /** Made like the tab bar below it: Liquid Glass on iOS 26, the bar's frosted material before. */
     @ViewBuilder fileprivate func tabBarDisc() -> some View {
         let sized = frame(width: 44, height: 44).contentShape(Circle())

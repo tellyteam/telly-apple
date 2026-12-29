@@ -100,7 +100,7 @@ struct LiveView: View {
 
     @ViewBuilder private func favouriteSwipe(_ c: Channel) -> some View {
         let on = app.isFavourite(.live, c.id)
-        Button { app.toggleFavourite(.live, c.id) } label: { Label(on ? "Unfavourite" : "Favourite", systemImage: on ? "star.slash" : "star") }
+        Button { app.toggleFavourite(.live, c.id); lightTap() } label: { Label(on ? "Unfavourite" : "Favourite", systemImage: on ? "star.slash" : "star") }
             .tint(.yellow)
     }
 }

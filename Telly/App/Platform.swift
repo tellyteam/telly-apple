@@ -309,6 +309,13 @@ extension Image {
     }
 }
 
+/** A light tap felt on iPhone, for keeping something (My List, a star). iOS's System Haptics setting turns it off. */
+@MainActor func lightTap() {
+    #if os(iOS)
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    #endif
+}
+
 /** Whether there's a connection now: offline, what plays next is the next downloaded item. */
 @MainActor @Observable
 final class Connectivity {

@@ -259,6 +259,22 @@ struct Shelf<Content: View>: View {
     }
 }
 
+/** My List on a film's or series' page: the plus turns into a tick. */
+struct MyListButton: View {
+    @Environment(AppModel.self) private var app
+    let kind: FavKind
+    let id: String
+
+    var body: some View {
+        let on = app.isFavourite(kind, id)
+        Button { app.toggleFavourite(kind, id); lightTap() } label: {
+            Label { Text(on ? "In My List" : "My List") } icon: { Image(systemName: on ? "checkmark" : "plus").contentTransition(.symbolEffect(.replace)) }
+        }
+        .buttonStyle(.bordered)
+        .animation(.easeOut(duration: 0.2), value: on)
+    }
+}
+
 /** For a heart or star toggle in context menus. */
 struct FavouriteMenuItem: View {
     @Environment(AppModel.self) private var app
@@ -267,7 +283,7 @@ struct FavouriteMenuItem: View {
 
     var body: some View {
         let on = app.isFavourite(kind, id)
-        Button { app.toggleFavourite(kind, id) } label: {
+        Button { app.toggleFavourite(kind, id); lightTap() } label: {
             Label(on ? "Remove from My List" : "Add to My List", systemImage: on ? "heart.slash" : "heart")
         }
     }

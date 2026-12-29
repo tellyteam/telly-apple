@@ -33,9 +33,7 @@ struct FilmDetailView: View {
                             Button { app.playFilm(film) } label: { Label(resumable ? "Resume" : "Play", systemImage: "play.fill") }.primaryButton()
                         } rest: {
                             if resumable { Button("Play from the start") { app.playFilm(film, fromStart: true) }.buttonStyle(.bordered) }
-                            let fav = app.isFavourite(.film, film.id)
-                            Button { app.toggleFavourite(.film, film.id) } label: { Label(fav ? "In My List" : "My List", systemImage: fav ? "checkmark" : "plus") }
-                                .buttonStyle(.bordered)
+                            MyListButton(kind: .film, id: film.id)
                             DownloadButton(item: film, kind: .film).buttonStyle(.bordered)
                         }
                         if let plot = details?.plot { Text(plot).frame(maxWidth: 640, alignment: .leading) }
@@ -99,9 +97,7 @@ struct SeriesDetailView: View {
                             .primaryButton()
                         }
                     } rest: {
-                        let fav = app.isFavourite(.series, series.id)
-                        Button { app.toggleFavourite(.series, series.id) } label: { Label(fav ? "In My List" : "My List", systemImage: fav ? "checkmark" : "plus") }
-                            .buttonStyle(.bordered)
+                        MyListButton(kind: .series, id: series.id)
                     }
                     if let plot = data?.details.plot ?? series.plot { Text(plot).frame(maxWidth: 680, alignment: .leading) }
                 }

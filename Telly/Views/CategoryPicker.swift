@@ -152,8 +152,8 @@ private struct CategoryStar: View {
 
     var body: some View {
         let on = app.isStarred(kind, name)
-        Button { withAnimation { app.toggleStar(kind, name) } } label: {
-            Image(systemName: on ? "star.fill" : "star").foregroundStyle(on ? Color.yellow : Theme.faint)
+        Button { withAnimation { app.toggleStar(kind, name) }; lightTap() } label: {
+            Image(systemName: on ? "star.fill" : "star").contentTransition(.symbolEffect(.replace)).foregroundStyle(on ? Color.yellow : Theme.faint)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
