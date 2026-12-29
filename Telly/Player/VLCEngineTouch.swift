@@ -169,6 +169,9 @@ private final class VLCDrawing: NSObject, VLCDrawable, VLCPictureInPictureDrawab
     func addSubview(_ view: UIView) {
         MainActor.assumeIsolated {
             view.isUserInteractionEnabled = false
+            // Follows the surface: a player opened upright turns sideways, and VLC's view would stay the upright size.
+            if let surface { view.frame = surface.bounds }
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             surface?.addSubview(view)
         }
     }
