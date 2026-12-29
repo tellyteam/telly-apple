@@ -161,6 +161,8 @@ extension EnvironmentValues {
 struct PosterCard: View {
     @Environment(\.cardScale) private var scale
     @Environment(\.posterWidth) private var gridWidth
+    /** What it opens, which grows out of its picture. */
+    var link: AnyHashable? = nil
     let title: String
     let image: String?
     var progress: Double?
@@ -182,6 +184,7 @@ struct PosterCard: View {
                 }
                 .overlay(alignment: .topLeading) { if watched { WatchedBadge().padding(8) } }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
+                .zoomSource(link)
             Text(title).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1).frame(width: width, alignment: .leading)
         }
         // VoiceOver reads a card as one thing: its name, and how much is watched.

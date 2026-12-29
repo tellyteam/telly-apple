@@ -38,10 +38,10 @@ struct HomeView: View {
                 if !(mine.films.isEmpty && mine.series.isEmpty) {
                     Shelf(title: "My List") {
                         ForEach(mine.series) { s in
-                            NavigationLink(value: s) { PosterCard(title: s.name, image: s.cover, watched: app.isWatched(.series, s.id), dimmed: true) }.buttonStyle(.plain)
+                            NavigationLink(value: SeriesLink(series: s, row: "mylist")) { PosterCard(link: SeriesLink(series: s, row: "mylist"), title: s.name, image: s.cover, watched: app.isWatched(.series, s.id), dimmed: true) }.buttonStyle(.plain)
                         }
                         ForEach(mine.films) { f in
-                            NavigationLink(value: FilmLink(film: f)) { PosterCard(title: f.name, image: f.logo, watched: app.isWatched(.film, f.id), dimmed: true) }.buttonStyle(.plain)
+                            NavigationLink(value: FilmLink(film: f, row: "mylist")) { PosterCard(link: FilmLink(film: f, row: "mylist"), title: f.name, image: f.logo, watched: app.isWatched(.film, f.id), dimmed: true) }.buttonStyle(.plain)
                         }
                     }
                 }
@@ -56,8 +56,8 @@ struct HomeView: View {
                 if !films.isEmpty {
                     Shelf(title: "Recently added films") {
                         ForEach(films) { f in
-                            NavigationLink(value: FilmLink(film: f)) {
-                                PosterCard(title: f.name, image: f.logo, progress: app.progressOf(f.url).map(\.fraction), watched: app.isWatched(.film, f.id))
+                            NavigationLink(value: FilmLink(film: f, row: "new")) {
+                                PosterCard(link: FilmLink(film: f, row: "new"), title: f.name, image: f.logo, progress: app.progressOf(f.url).map(\.fraction), watched: app.isWatched(.film, f.id))
                             }
                             .buttonStyle(.plain)
                             .contextMenu { FavouriteMenuItem(kind: .film, id: f.id) }
@@ -68,7 +68,7 @@ struct HomeView: View {
                 if !series.isEmpty {
                     Shelf(title: "Recently updated series") {
                         ForEach(series) { s in
-                            NavigationLink(value: s) { PosterCard(title: s.name, image: s.cover, watched: app.isWatched(.series, s.id)) }
+                            NavigationLink(value: SeriesLink(series: s, row: "new")) { PosterCard(link: SeriesLink(series: s, row: "new"), title: s.name, image: s.cover, watched: app.isWatched(.series, s.id)) }
                                 .buttonStyle(.plain)
                                 .contextMenu { FavouriteMenuItem(kind: .series, id: s.id) }
                         }
@@ -309,13 +309,59 @@ struct ChannelTile: View {
     }
 }
 
-/** Films travel as their own navigation value, so a Channel never means two things. */
-struct FilmLink: Hashable { let film: Channel }
+/**
+ * Films and series travel as their own navigation values, with the row they were opened from: the
+ * page grows out of that row's poster, though the same title can be in another row too.
+ */
+struct FilmLink: Hashable { let film: Channel; var row = "" }
+struct SeriesLink: Hashable { let series: Series; var row = "" }
+
+extension EnvironmentValues {
+    /** Joins a poster to the page it opens. */
+    @Entry var posterZoom: Namespace.ID? = nil
+}
+
+private struct DetailDestinations: ViewModifier {
+    @Namespace private var zoom
+
+    func body(content: Content) -> some View {
+        content.environment(\.posterZoom, zoom)
+            .navigationDestination(for: SeriesLink.self) { SeriesDetailView(series: $0.series).zoomed(from: $0, in: zoom) }
+            .navigationDestination(for: FilmLink.self) { FilmDetailView(film: $0.film).zoomed(from: $0, in: zoom) }
+    }
+}
+
+private struct ZoomSource: ViewModifier {
+    @Environment(\.posterZoom) private var zoom
+    let link: AnyHashable?
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 27, *), let zoom, let link {
+            content.matchedTransitionSource(id: link, in: zoom) { $0.clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius)) }
+        } else { content }
+        #else
+        content
+        #endif
+    }
+}
 
 extension View {
     /** Film and series pages, reachable from any page. */
-    func detailDestinations() -> some View {
-        navigationDestination(for: Series.self) { SeriesDetailView(series: $0) }
-            .navigationDestination(for: FilmLink.self) { FilmDetailView(film: $0.film) }
+    func detailDestinations() -> some View { modifier(DetailDestinations()) }
+
+    /** The poster [link]'s page grows out of. */
+    func zoomSource(_ link: AnyHashable?) -> some View { modifier(ZoomSource(link: link)) }
+
+    /**
+     * A page that grows out of its poster. iOS 27 and later: on iOS 26 a poster can vanish after a
+     * swipe back, so earlier versions keep the usual slide.
+     */
+    @ViewBuilder fileprivate func zoomed(from link: AnyHashable, in zoom: Namespace.ID) -> some View {
+        #if os(iOS)
+        if #available(iOS 27, *) { navigationTransition(.zoom(sourceID: link, in: zoom)) } else { self }
+        #else
+        self
+        #endif
     }
 }
